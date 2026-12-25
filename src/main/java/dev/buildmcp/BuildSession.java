@@ -15,6 +15,7 @@ import com.hypixel.hytale.server.core.event.events.ecs.BreakBlockEvent;
 import com.hypixel.hytale.server.core.event.events.ecs.PlaceBlockEvent;
 import com.hypixel.hytale.server.core.inventory.InventoryComponent;
 import com.hypixel.hytale.server.core.inventory.ItemStack;
+import com.hypixel.hytale.server.core.modules.i18n.I18nModule;
 import com.hypixel.hytale.server.core.universe.PlayerRef;
 import com.hypixel.hytale.server.core.universe.world.World;
 import com.hypixel.hytale.server.core.universe.world.storage.EntityStore;
@@ -117,8 +118,11 @@ final class BuildSession {
             .limit(30).map(block -> {
                 int id = BlockType.getAssetMap().getIndex(block.getId());
                 var item = block.getItem();
+                var i18n = I18nModule.get();
+                String label = item == null || i18n == null ? null : i18n.getMessage(actor.user.getLanguage(), item.getTranslationKey());
                 return Map.of("block", block.getId(), "simple", blocks.simple(new Block(id, 0)),
-                    "item", item == null ? "" : item.getId());
+                    "item", item == null ? "" : item.getId(), "roof", WorldBlocks.roof(block),
+                    "label", label == null || label.isBlank() ? block.getId().replace('_', ' ') : label);
             }).toList();
     }
 

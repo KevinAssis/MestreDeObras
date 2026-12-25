@@ -1,12 +1,14 @@
 # Mestre de Obras
 
+Português · [English](README.en.md)
+
 Mestre de Obras é um mod para o Hytale **0.8.3** que permite a agentes construir e editar blocos por linguagem natural. Inclui um servidor MCP por stdio e um cliente em português para modelos locais. O agente pode usar o bloco mirado, o piso debaixo do jogador ou a seleção do Criativo como referência.
 
 ## Usar no seu Hytale
 
-O arquivo ZIP da release contém o JAR, `mcp.py`, `natural.py` e este guia. Extraia o ZIP e preserve os dois scripts Python na mesma pasta. Também é possível compilar o JAR a partir do código-fonte.
+O ZIP da [release mais recente](https://github.com/KevinAssis/MestreDeObras/releases/latest) contém o JAR, `mcp.py`, `natural.py` e os guias em português e inglês. Extraia o ZIP e mantenha os dois scripts Python na mesma pasta. Ao atualizar, substitua o JAR antigo e reinicie o agente com o `natural.py` novo.
 
-1. Instale o `mestre-de-obras-0.4.0.jar` no servidor (`mods/`) ou em `UserData/Mods/` no singleplayer e habilite o mod nas opções do mundo. No Flatpak, o diretório global padrão é `~/.var/app/com.hypixel.HytaleLauncher/data/Hytale/UserData/Mods/`. O launcher também abre o diretório correto pelo botão **User Data**. [Instalação de mods no Hytale](https://docs.hytale.com/creating-content/asset-packs/)
+1. Instale o `mestre-de-obras-0.4.1.jar` no servidor (`mods/`) ou em `UserData/Mods/` no singleplayer e habilite o mod nas opções do mundo. No Flatpak, o diretório global padrão é `~/.var/app/com.hypixel.HytaleLauncher/data/Hytale/UserData/Mods/`. O launcher também abre o diretório correto pelo botão **User Data**. [Instalação de mods no Hytale](https://docs.hytale.com/creating-content/asset-packs/)
 2. Dentro do mundo, execute `/mestredobras` com uma conta operadora ou com a permissão `buildmcp.use`. Use `/mestredobrasoff` para desvincular. Desconectar do jogo também revoga o vínculo.
 3. Use o cliente local em um terminal ou registre o MCP no seu agente. Se o jogo pausar o mundo enquanto estiver no terminal, volte ao jogo para que o servidor possa processar o pedido.
 
@@ -37,6 +39,10 @@ python3 natural.py --serve
 - **Pedido rápido** — `/obra faça uma parede de pedra de 5 blocos de largura por 3 de altura` prepara uma prévia. Confira a área no chat e use `/obraaplicar` para confirmar.
 - **Pedido longo** — `/obras` abre um painel com campo multilinha, limite de 1.500 caracteres por pedido, resultado da prévia e botão **Aplicar plano**. **Alt+J** também abre o painel. Você pode mudar a combinação em **Configurações → Controles**, na seção do mod. O painel usa a interface interativa do Hytale. [Referência do campo multilinha](https://hytalemodding.dev/en/docs/official-documentation/custom-ui/type-documentation/elements/multilinetextfield)
 
+Se faltar um detalhe, o painel mantém o pedido e mostra um campo de resposta. Para materiais, ele também mostra opções clicáveis. No chat, use `/obraresponder 2` para escolher a segunda opção ou `/obraresponder pedra` para responder por texto. Use **Escolha por mim** ou diga **qualquer bloco** para delegar a escolha. Em Aventura, o agente tenta materiais que o inventário pode pagar.
+
+Quando a operação já foi identificada, completar o material ou as dimensões da parede reutiliza o plano interpretado e não chama o modelo. Perguntas abertas podem precisar de outra chamada, que recebe o pedido original e as respostas dadas.
+
 Os comandos usam a mesma permissão `buildmcp.use` do MCP e vinculam o jogador ao agente local. A posição e a mira usadas para interpretar o pedido são capturadas no envio. A prévia informa o custo, os blocos afetados e o tempo do modelo. A aplicação só acontece após confirmação do jogador. Este fluxo prepara operações de blocos com prévia. As demais ferramentas continuam disponíveis pelo MCP.
 
 No terminal do sistema, adicione `--timings` ao comando para registrar os tempos em milissegundos na saída de diagnóstico. As [medições com o cliente gráfico aberto](PERFORMANCE.md) incluem as etapas de modelo, prévia e aplicação.
@@ -59,7 +65,7 @@ Exemplo de configuração para clientes que aceitam `mcpServers`. Use o caminho 
 | Ferramenta | O que faz |
 | --- | --- |
 | `context` | Lê o mundo, o modo, o bloco ocupado pelo jogador, o vetor da mira, o bloco mirado, o piso logo abaixo e a seleção do Criativo. A mira tem alcance de 32 blocos. |
-| `blocks` | Procura IDs de blocos por trecho do nome e informa se são compatíveis com o planejador. Exemplo `{"query":"basalt"}`. |
+| `blocks` | Procura IDs de blocos por trecho do nome, retorna o nome de exibição quando disponível e informa se são compatíveis com o planejador. Exemplo `{"query":"basalt"}`. |
 | `inspect` | Mostra os blocos mais comuns na área. |
 | `plan` | Calcula as alterações, os obstáculos, o custo e a lista `missing_materials` em Aventura. Devolve um `plan_id` válido por cinco minutos, até uma nova prévia. |
 | `apply` | Aplica o plano. Confere mundo, modo, blocos observados e inventário novamente. |

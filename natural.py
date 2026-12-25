@@ -3,10 +3,12 @@
 import argparse
 import json
 import os
+import random
 import re
 import subprocess
 import sys
 import time
+import unicodedata
 from pathlib import Path
 from urllib.error import URLError
 from urllib.request import ProxyHandler, Request, build_opener
@@ -34,6 +36,22 @@ ROOF_PALETTE = {
     "basalto": "Rock_Basalt_Brick_Roof",
     "pedra": "Rock_Stone_Brick_Roof",
 }
+DEFAULT_CHOICES = [
+    ("Rock_Stone", "Pedra"), ("Rock_Stone_Brick", "Tijolos de pedra"), ("Rock_Basalt", "Basalto"),
+    ("Rock_Sandstone", "Arenito"), ("Wood_Softwood_Planks", "Tábuas de madeira"), ("Soil_Dirt", "Terra"),
+]
+DEFAULT_ROOFS = [
+    ("Wood_Lightwood_Roof", "Telhado de madeira clara"), ("Wood_Darkwood_Roof", "Telhado de madeira escura"),
+    ("Rock_Stone_Brick_Roof", "Telhado de tijolos de pedra"), ("Rock_Basalt_Brick_Roof", "Telhado de basalto"),
+]
+MATERIAL_REQUIRED = {"place", "box", "walls", "sphere", "cylinder", "pyramid", "line", "replace", "formula",
+                     "heightmap", "cabin", "tower", "bridge", "stairs", "replace_roof"}
+MATERIAL_LABELS = {"block": "material principal", "accent": "material dos detalhes", "match": "material de origem",
+                   "floor": "material do piso"}
+COORDINATES = re.compile(r"\[\s*-?\d+\s*,\s*-?\d+\s*,\s*-?\d+\s*\]")
+NUMBERS = re.compile(r"\b(?:\d+|um|uma|dois|duas|três|tres|quatro|cinco|seis|sete|oito|nove|dez)\b", re.IGNORECASE)
+
+
 def intent_schema(operations, fields):
     properties = {"op": {"type": "string", "enum": operations}}
     properties.update({key: value for key, value in PLAN_FIELDS.items() if key in fields.split()})
@@ -85,6 +103,7 @@ PROMPT = """Converta um pedido de construção Hytale em um único objeto JSON. 
 Use números absolutos [x,y,z] em at (origem) e from e to (cantos inclusivos).
 size é [largura X, altura Y, profundidade Z]. Omita coordenadas se não pedidas.
 Parede reta: box com profundidade 1. walls e remove_walls fazem ou removem as quatro laterais.
+Se souber qual edição fazer mas faltar o material, preserve op e os parâmetros e omita block: o jogo vai perguntar. Se o jogador delegar o material, também omita block.
 Esfera: sphere com size=[diâmetro,diâmetro,diâmetro]. Oco, oca ou vazado usa hollow=true.
 Ponte: bridge. Torre: tower. Cabana: cabin. Escada: stairs. O material dos detalhes vai em accent.
 Para copiar: copy com from/to, at de destino. Para esticar ou encolher: scale com from/to e size final.
@@ -101,6 +120,7 @@ Para corrigir rotações do telhado, use align_roof. Para trocar cantos de uma c
 Para remover um nível do piso sob o jogador, use lower_floor. Para derrubar uma só parede apontada, use remove_wall.
 Exemplos:
 "parede de pedra de 9 de largura por 4 de altura" => {"op":"box","size":[9,4,1],"block":"pedra"}
+"faça uma parede de 5 de largura por 3 de altura com qualquer bloco" => {"op":"box","size":[5,3,1]}
 "cabana 7 por 6 por 9 de madeira com telhado de pedra" => {"op":"cabin","size":[7,6,9],"block":"madeira","accent":"pedra"}
 "remova só as paredes da seleção" => {"op":"remove_walls"}
 "troque terra por pedra na seleção" => {"op":"replace","block":"pedra","match":"terra"}
@@ -110,7 +130,7 @@ Exemplos:
 "em uma área 10x10x10, coloque pedra onde x^2+y^2+z^2-64 <= 0" => {"op":"formula","size":[10,10,10],"block":"pedra","expression":"x^2+y^2+z^2-64"}
 "escave uma região 7x7x7 em [4,60,8] usando (x-3)^2+(y-3)^2+(z-3)^2-4 <= 0" => {"op":"carve","at":[4,60,8],"size":[7,7,7],"expression":"(x-3)^2+(y-3)^2+(z-3)^2-4"}
 "troque esse telhado por madeira escura" => {"op":"replace_roof","block":"madeira escura"}
-"troque a madeira desse telhado" => {"op":"clarify","text":"Qual madeira você quer usar no telhado?"}
+"troque a madeira desse telhado" => {"op":"replace_roof"}
 "conserte as telhas que estão viradas errado" => {"op":"align_roof"}
 "remova um nível do chão onde estou" => {"op":"lower_floor"}
 "troque os cantos dessa construção por pilastras" => {"op":"corners","block":"pilastra"}
@@ -172,26 +192,59 @@ def translate(prompt, model, gguf, threads):
         return llama(prompt, local, threads)
 
 
-def material_id(value, roof=False, world=call_world):
+def delegated(text):
+    clean = "".join(c for c in unicodedata.normalize("NFD", text.casefold()) if not unicodedata.combining(c))
+    clean = clean.strip(" .!?")
+    if re.search(r"\b(?:nao|nunca)\s+(?:escolha|use|coloque)\s+(?:qualquer|um\s+bloco\s+aleatorio)\b", clean):
+        return False
+    return bool(re.search(
+        r"\bqualquer\s+(?:tipo\s+de\s+)?(?:bloco|material|madeira)\b"
+        r"|\b(?:bloco|material)\s+(?:qualquer|aleatorio)\b|\b(?:voce\s+escolhe|a\s+sua\s+escolha)\b"
+        r"|\bescolha\s+(?:voce|por\s+mim|aleatoriamente|o\s+bloco|o\s+material)\b", clean,
+    ) or clean in {"qualquer", "qualquer um", "qualquer uma", "tanto faz", "pode escolher", "escolha", "aleatorio"})
+
+
+def choice(id_, label):
+    return {"id": id_, "label": label}
+
+
+def default_choices(roof):
+    return [choice(id_, label) for id_, label in (DEFAULT_ROOFS if roof else DEFAULT_CHOICES)]
+
+
+def material_options(value, roof=False, world=call_world):
     palette = ROOF_PALETTE if roof else PALETTE
     alias = palette.get(value.strip().casefold(), value.strip())
-    if alias == "air":
-        return alias
+    if alias == "air" and not roof:
+        return alias, []
+    if len(alias) < 2:
+        return None, []
     result = world("blocks", {"query": alias})
     if isinstance(result, dict) and "error" in result:
         raise ValueError(result["error"])
-    for entry in result:
+    eligible = [entry for entry in result if entry["simple"] and (not roof or entry.get("roof"))]
+    for entry in eligible:
         if entry["block"].casefold() == alias.casefold():
-            return entry["block"]
-    choices = [entry["block"] for entry in result if entry["simple"]]
-    if len(choices) == 1:
-        return choices[0]
-    if choices:
-        raise ValueError(f"Qual bloco você quer para «{value}»? Opções: {', '.join(choices[:8])}.")
-    raise ValueError(f"Não encontrei o material «{value}». Informe o ID do Hytale.")
+            return entry["block"], []
+    if len(eligible) == 1:
+        return eligible[0]["block"], []
+    choices = [choice(entry["block"], entry.get("label") or entry["block"].replace("_", " ")) for entry in eligible[:8]]
+    return None, choices
 
 
-def run_intent(intent, apply, overwrite=False, context=None, world=call_world):
+def material_question(params, field, value, choices):
+    role = MATERIAL_LABELS[field]
+    if choices and value:
+        question = f'Qual bloco você quer usar para «{value}»?'
+    elif value:
+        question = f'Não encontrei «{value}». Qual {role} você quer usar?'
+    else:
+        question = f'Qual {role} você quer usar?'
+    return {"question": question, "choices": choices or default_choices(params["op"] == "replace_roof"),
+            "resume": {"intent": params, "field": field}}
+
+
+def run_intent(intent, apply, overwrite=False, context=None, world=call_world, *, allow_any=False, preferred=None):
     if not isinstance(intent, dict):
         raise TypeError("O modelo não retornou um objeto.")
     params = dict(intent)
@@ -221,8 +274,6 @@ def run_intent(intent, apply, overwrite=False, context=None, world=call_world):
         params["overwrite"] = True
     if overwrite and operation == "railway":
         params["excavate"] = True
-    if operation == "replace_roof" and str(params.get("block", "")).strip().casefold() in {"", "madeira", "wood"}:
-        return {"question": "Qual material você quer usar no telhado? Por exemplo, madeira clara ou madeira escura."}
     if operation == "corners" and not params.get("block"):
         params["block"] = "pilastra"
     explicit = any(key in params for key in ("at", "from", "to"))
@@ -247,12 +298,39 @@ def run_intent(intent, apply, overwrite=False, context=None, world=call_world):
             anchor = None
         if anchor:
             params["expected_anchor"] = anchor["position"]
-    for field in ("block", "accent", "match", "floor"):
-        if field in params:
-            if not isinstance(params[field], str) or not params[field].strip():
-                raise ValueError(f"Informe o material em {field}.")
-            params[field] = material_id(params[field], roof=operation == "replace_roof", world=world)
+    roof = operation == "replace_roof"
+    random_field = None
+    random_ids = []
+    for field in MATERIAL_LABELS:
+        required = (field == "block" and operation in MATERIAL_REQUIRED) or (
+            field == "match" and operation == "replace" and reference is None
+        )
+        if field not in params and not required:
+            continue
+        value = params.get(field)
+        if value is not None and not isinstance(value, str):
+            raise ValueError(f"Informe o material em {field}.")
+        value = (value or "").strip()
+        if (roof and field == "block" and value.casefold() in {"madeira", "wood"}) or delegated(value):
+            value = ""
+        exact, choices = material_options(value, roof, world) if value else (None, [])
+        if exact:
+            params[field] = exact
+        elif allow_any and (field == "block" or field == preferred) and field != "match":
+            options = choices or default_choices(roof)
+            ids = [entry["id"] for entry in options]
+            random.shuffle(ids)
+            params[field] = ids[0]
+            random_field, random_ids = field, ids
+        else:
+            return material_question(params, field, value, choices)
     preview = world("plan", params)
+    if random_field:
+        for candidate in random_ids[1:]:
+            if preview.get("reason") != "missing_materials":
+                break
+            params[random_field] = candidate
+            preview = world("plan", params)
     result = {"operation": params, "preview": preview}
     if missing := preview.get("missing_materials"):
         result["message"] = "Faltam " + ", ".join(f'{item["quantity"]}× {item["item"]}' for item in missing) + "."
@@ -269,11 +347,14 @@ def timed(timings, step, callback, *args):
         timings[step] = timings.get(step, 0) + round((time.monotonic_ns() - start) / 1_000_000)
 
 
-def execute_request(request, context, options, world=call_world, timings=None):
+def execute_request(request, context, options, world=call_world, timings=None, history=()):
     if context is None:
         prompt = request
     else:
         prompt = f'Contexto do jogo: {json.dumps(context, ensure_ascii=False)}\nPedido: {request}'
+    if history:
+        transcript = "\n".join(f'Pergunta: {turn["question"]}\nResposta do jogador: {turn["answer"]}' for turn in history)
+        prompt += "\nComplete o pedido original com as respostas a seguir.\n" + transcript
     timings = {} if timings is None else timings
     intent = timed(timings, "model", translate, prompt, options.model, options.gguf, options.threads)
     origins = {tuple(map(int, match)) for match in ORIGIN.findall(request)}
@@ -286,11 +367,48 @@ def execute_request(request, context, options, world=call_world, timings=None):
         intent["expression"] = options.expression
     if options.translate_only:
         return intent
+    if isinstance(intent, dict) and intent.get("op") == "box" and re.search(r"\bparede\b", request.casefold()):
+        description = " ".join([request, *(turn["answer"] for turn in history)]).casefold()
+        block = str(intent.get("block") or "").casefold()
+        item = PALETTE.get(block, block).casefold()
+        aliases = [alias for alias, target in PALETTE.items() if target.casefold() == item]
+        mentioned = any(re.search(rf"\b{re.escape(name)}\b", description) for name in [block, item, *aliases] if name)
+        if block in {"bloco", "material", "block"} or not mentioned:
+            intent.pop("block", None)
+        has_selection = (context or {}).get("selection") and "seleção" in description
+        if (len(COORDINATES.findall(description)) < 2 and not has_selection
+                and len([v for v in NUMBERS.findall(COORDINATES.sub("", description)) if v not in {"um", "uma"}]) < 2):
+            intent.pop("size", None)
+            return {"question": "Qual largura e altura a parede deve ter? Por exemplo, 8 por 4.",
+                    "resume": {"intent": intent, "field": "wall_size"}}
 
     def timed_world(name, arguments):
         return timed(timings, name, world, name, arguments)
 
-    return run_intent(intent, options.apply, options.overwrite, context, timed_world)
+    delegated_choice = delegated(request) or bool(history and delegated(history[-1]["answer"]))
+    return run_intent(intent, options.apply, options.overwrite, context, timed_world, allow_any=delegated_choice)
+
+
+def execute_game_job(job, options, world, timings):
+    if resume := job.get("resume"):
+        intent = dict(resume["intent"])
+        field = resume["field"]
+        answer = job["history"][-1]["answer"]
+        choose_any = delegated(answer) or delegated(job["text"])
+        if field == "wall_size":
+            dimensions = [int(value) for value in re.findall(r"(?<![\d-])-?\d+", answer)]
+            if len(dimensions) != 2 or any(not 1 <= value <= 128 for value in dimensions):
+                return {"question": "Qual largura e altura? Use dois números entre 1 e 128, como 8 por 4.", "resume": resume}
+            intent["size"] = [*dimensions, 1]
+        else:
+            intent[field] = "" if delegated(answer) else answer
+
+        def timed_world(name, arguments):
+            return timed(timings, name, world, name, arguments)
+
+        return run_intent(intent, False, context=job["context"], world=timed_world,
+                          allow_any=choose_any, preferred=field)
+    return execute_request(job["text"], job["context"], options, world, timings, job.get("history", ()))
 
 
 def serve(options):
@@ -312,7 +430,7 @@ def serve(options):
         timings = {}
         start = time.monotonic_ns()
         try:
-            result = execute_request(job["text"], job["context"], options, world, timings)
+            result = execute_game_job(job, options, world, timings)
             if not isinstance(result, dict):
                 result = {"result": result}
         except (TypeError, ValueError, OSError, subprocess.SubprocessError) as error:

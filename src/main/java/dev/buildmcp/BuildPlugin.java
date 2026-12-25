@@ -45,6 +45,7 @@ public final class BuildPlugin extends JavaPlugin {
         getCommandRegistry().registerCommand(new LinkCommand("mestredobras", "buildmcp", true));
         getCommandRegistry().registerCommand(new LinkCommand("mestredobrasoff", "buildmcpoff", false));
         getCommandRegistry().registerCommand(new PromptCommand());
+        getCommandRegistry().registerCommand(new ReplyCommand());
         getCommandRegistry().registerCommand(new PromptActionCommand("obras", true));
         getCommandRegistry().registerCommand(new PromptActionCommand("obraaplicar", false));
         getEventRegistry().register(PlayerInputActionEvent.Started.class, OPEN_PANEL_ACTION, event -> {
@@ -181,6 +182,11 @@ public final class BuildPlugin extends JavaPlugin {
             ? current.prompts.status() : new GamePrompts.Status("Abra /obras para vincular o agente.", "", "");
     }
 
+    String promptDraft(PlayerRef user) {
+        Link current = link;
+        return current != null && current.player.equals(user.getUuid()) ? current.prompts.draft() : "";
+    }
+
     void submitPrompt(PlayerRef user, Ref<EntityStore> ref, Store<EntityStore> store, String prompt) {
         if (prompt == null || prompt.isBlank() || prompt.length() > 1500) {
             throw new IllegalArgumentException("Envie um pedido de 1 a 1500 caracteres.");
@@ -190,6 +196,18 @@ public final class BuildPlugin extends JavaPlugin {
         var snapshot = current.session.dispatch("context", new JsonObject(), actor);
         current.prompts.submit(actor.world().getWorldConfig().getUuid(), prompt.strip(), snapshot);
         user.sendMessage(Message.raw("Pedido recebido. Aguardando natural.py --serve."));
+    }
+
+    void replyPrompt(PlayerRef user, Ref<EntityStore> ref, Store<EntityStore> store,
+                     String expected, String answer, Integer option) {
+        var current = linkPlayer(user);
+        var actor = actor(user, ref, store);
+        if (expected == null && answer != null && answer.strip().matches("[0-9]{1,2}")
+            && !current.prompts.status().choices().isEmpty()) {
+            option = Integer.parseInt(answer.strip());
+        }
+        current.prompts.reply(actor.world().getWorldConfig().getUuid(), expected, answer, option);
+        publishStatus(user, actor.player(), current.prompts.status());
     }
 
     void applyPrompt(PlayerRef user, Ref<EntityStore> ref, Store<EntityStore> store) {
@@ -221,8 +239,16 @@ public final class BuildPlugin extends JavaPlugin {
     }
 
     private static void publishStatus(PlayerRef user, Player player, GamePrompts.Status status) {
-        user.sendMessage(Message.raw(status.headline() + (status.detail().isBlank() ? "" : "\n" + status.detail().stripLeading())
-            + (status.plan().isEmpty() ? "" : "\nUse /obraaplicar para confirmar.")));
+        var message = new StringBuilder(status.headline());
+        if (!status.detail().isBlank()) message.append('\n').append(status.detail().stripLeading());
+        if (status.awaitsReply()) {
+            for (int i = 0; i < status.choices().size(); i++) {
+                message.append('\n').append(i + 1).append(". ").append(status.choices().get(i).label());
+            }
+            message.append("\nUse /obraresponder e digite a resposta ou o número da opção.");
+        }
+        if (!status.plan().isEmpty()) message.append("\nUse /obraaplicar para confirmar.");
+        user.sendMessage(Message.raw(message.toString()));
         if (player.getPageManager().getCustomPage() instanceof PromptPage page) page.refresh();
     }
 
@@ -246,6 +272,24 @@ public final class BuildPlugin extends JavaPlugin {
         protected void execute(CommandContext context, Store<EntityStore> store, Ref<EntityStore> ref, PlayerRef user, World world) {
             try {
                 submitPrompt(user, ref, store, context.get(prompt));
+            } catch (IllegalArgumentException error) {
+                context.sendMessage(Message.raw(error.getMessage()));
+            }
+        }
+    }
+
+    private final class ReplyCommand extends AbstractPlayerCommand {
+        private final RequiredArg<String> reply = withRequiredArg("resposta", "Resposta ou número da opção", ArgTypes.GREEDY_STRING);
+
+        ReplyCommand() {
+            super("obraresponder", "Responde à última pergunta do agente");
+            requireNoPermission();
+        }
+
+        @Override
+        protected void execute(CommandContext context, Store<EntityStore> store, Ref<EntityStore> ref, PlayerRef user, World world) {
+            try {
+                replyPrompt(user, ref, store, null, context.get(reply), null);
             } catch (IllegalArgumentException error) {
                 context.sendMessage(Message.raw(error.getMessage()));
             }

@@ -149,7 +149,7 @@ def dispatch(method, params):
         version = params.get("protocolVersion")
         return {
             "protocolVersion": version if isinstance(version, str) and version in VERSIONS else LATEST,
-            "serverInfo": {"name": "mestre-de-obras", "version": "0.4.0"},
+            "serverInfo": {"name": "mestre-de-obras", "version": "0.4.1"},
             "capabilities": {"tools": {}},
             "instructions": INSTRUCTIONS,
         }
