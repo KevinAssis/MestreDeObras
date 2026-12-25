@@ -1,0 +1,104 @@
+# Mestre de Obras
+
+Mestre de Obras é um mod para o Hytale **0.8.3** que permite a agentes construir e editar blocos por linguagem natural. Inclui um servidor MCP por stdio e um cliente em português para modelos locais. O agente pode usar o bloco mirado, o piso debaixo do jogador ou a seleção do Criativo como referência.
+
+## Usar no seu Hytale
+
+O arquivo ZIP da release contém o JAR, `mcp.py`, `natural.py` e este guia. Extraia o ZIP e preserve os dois scripts Python na mesma pasta. Também é possível compilar o JAR a partir do código-fonte.
+
+1. Instale o `mestre-de-obras-0.2.0.jar` no servidor (`mods/`) ou em `UserData/Mods/` no singleplayer e habilite o mod nas opções do mundo. No Flatpak, o diretório global padrão é `~/.var/app/com.hypixel.HytaleLauncher/data/Hytale/UserData/Mods/`. O launcher também abre o diretório correto pelo botão **User Data**. [Instalação de mods no Hytale](https://docs.hytale.com/creating-content/asset-packs/)
+2. Dentro do mundo, execute `/mestredobras` com uma conta operadora ou com a permissão `buildmcp.use`. Use `/mestredobrasoff` para desvincular. Desconectar do jogo também revoga o vínculo.
+3. Use o cliente local em um terminal ou registre o MCP no seu agente. Se o jogo pausar o mundo enquanto estiver no terminal, volte ao jogo para que o servidor possa processar o pedido.
+
+O Java e os scripts usam `~/.hytale-build-mcp` como ponte local com permissões `0700`. Execute o jogo e o cliente com o mesmo usuário do sistema. Para servidores simultâneos, dê a cada instância um diretório absoluto diferente por `HYTALE_BUILD_MCP_DIR` no Java e no cliente. Cada servidor vincula um jogador por vez.
+
+### Linguagem natural com um modelo pequeno
+
+```bash
+python3 natural.py 'Faça uma parede de pedra de 9 blocos de largura por 4 de altura'
+python3 natural.py --apply 'Faça uma ponte de madeira com largura 5, altura 4 e comprimento 20, com corrimão de pedra'
+python3 natural.py --translate-only 'Faça uma esfera oca de basalto com diâmetro 9 em x=100 y=70 z=-20'
+```
+
+Sem `--apply`, o cliente mostra a operação interpretada, os limites, a contagem e o orçamento. Use `--apply` para autorizar a interpretação e execução do pedido. Para permitir que uma construção ocupe blocos já preenchidos, use `--overwrite`. A prévia vem antes da execução e uma área obstruída ou um orçamento insuficiente impede a obra. Comandos nativos em modo de prévia mostram a ajuda do Hytale.
+
+O cliente usa o Ollama local com `qwen2.5-coder:1.5b`. Se o Ollama estiver inacessível, usa o GGUF já instalado no cache do Ollama com `llama-completion` e quatro threads de CPU. Para indicar o arquivo diretamente, passe `--gguf /caminho/modelo.gguf`. Para usar outro modelo no Ollama, passe `--model modelo:tag`. O fallback de GGUF usa o formato ChatML do Qwen2.5. `--translate-only` permite avaliar um pedido sem o Hytale aberto.
+
+Um modelo pequeno funciona melhor com um objetivo por pedido, dimensões explícitas e materiais conhecidos. Para compor uma vila, por exemplo, informe cada construção e destino, ou use um agente capaz de dividir o pedido em etapas e chame o mesmo MCP. A contagem de materiais, as fórmulas e a geometria são calculadas no servidor.
+
+### Qualquer cliente MCP
+
+Exemplo de configuração para clientes que aceitam `mcpServers`. Use o caminho absoluto de `mcp.py`.
+
+```json
+{
+  "mcpServers": {
+    "mestre-de-obras": {
+      "command": "python3",
+      "args": ["/caminho/para/mestre-de-obras/mcp.py"]
+    }
+  }
+}
+```
+
+| Ferramenta | O que faz |
+| --- | --- |
+| `context` | Lê o mundo, o modo, o bloco ocupado pelo jogador, o vetor da mira, o bloco mirado, o piso logo abaixo e a seleção do Criativo. A mira tem alcance de 32 blocos. |
+| `blocks` | Procura IDs de blocos por trecho do nome e informa se são compatíveis com o planejador. Exemplo `{"query":"basalt"}`. |
+| `inspect` | Mostra os blocos mais comuns na área. |
+| `plan` | Calcula as alterações, os obstáculos, o custo e a lista `missing_materials` em Aventura. Devolve um `plan_id` válido por cinco minutos, até uma nova prévia. |
+| `apply` | Aplica o plano. Confere mundo, modo, blocos observados e inventário novamente. |
+| `undo` | Desfaz até oito edições recentes do MCP no Criativo. O histórico fica em memória enquanto o jogador estiver vinculado. |
+| `native` | Lista os comandos registrados do BuilderTools permitidos ao jogador no Criativo. Com `help:true`, mostra o uso. Exemplo `{"command":"rotate","help":true}`. |
+
+### Operações disponíveis
+
+- **Blocos e regiões** — `place`, `box`, `replace`, `remove`, `walls` e `remove_walls`. Para uma parede reta, use `box` com uma das dimensões horizontais igual a 1. `walls` e `remove_walls` afetam as faces laterais da área. `replace` exige `match` com o material antigo. A remoção aceita `match` opcional.
+- **Geometria** — `line`, `sphere` (elipsoide se as dimensões forem diferentes), `cylinder`, `pyramid` e `box`. As formas volumétricas aceitam `hollow:true` para uma casca de um bloco.
+- **Transformação** — `copy` duplica blocos sólidos. `scale` recebe o tamanho final e estica ou reduz por eixo, preservando o material e a rotação da célula amostrada. Sem `at`, o redimensionamento fica ancorado no canto mínimo e remove o excedente da origem. Com `at`, gera uma cópia redimensionada.
+- **Estruturas prontas** — `cabin` com vão para porta, janelas e telhado, `tower` com ameias, `bridge` com pilares e corrimãos, e `stairs` para escadarias. Pontes e escadarias seguem o eixo +Z. Cabana, torre e ponte aceitam `accent` para o material dos detalhes.
+- **Fórmulas** — `formula` ocupa células quando a expressão retorna um número menor ou igual a zero. `heightmap` preenche até a altura calculada. `x`, `y` e `z` começam em zero no canto mínimo. São aceitos números, `pi`, parênteses, `+`, `-`, `*`, `/`, `%`, `^`, `sin`, `cos`, `abs`, `sqrt`, `floor` e `ceil`.
+- **Editor nativo** — o catálogo inclui seleção, clipboard, recorte, rotação, espelhamento, repetição, extrusão, máscaras, histórico nativo e comandos de prefabs e pincéis. O jogo executa com as permissões do jogador e mostra o resultado no chat. A integração abrange comandos registrados. Gestos e controles exclusivos da interface do Criativo ainda precisam de adaptação.
+
+`from` e `to` são cantos inclusivos. `at` e `size` indicam origem e dimensões `[X,Y,Z]`. Para construções novas, omitir esses campos usa a seleção nativa, se existir, ou a origem padrão três blocos à frente no plano horizontal. Remoção e substituição exigem área explícita ou seleção nativa. Em `copy` e `scale`, indique a origem com `from/to` ou pela seleção do Criativo.
+
+Exemplos de argumentos para `plan`
+
+```json
+{"op":"walls","at":[24,80,12],"size":[9,4,7],"block":"Rock_Stone"}
+{"op":"scale","from":[24,80,12],"to":[32,83,18],"size":[14,4,7]}
+{"op":"replace","from":[24,80,12],"to":[32,83,18],"match":"Soil_Dirt","block":"Rock_Stone"}
+{"op":"heightmap","at":[24,80,12],"size":[20,10,12],"block":"Rock_Stone","expression":"4+2*sin(x/3)+cos(z/2)"}
+```
+
+### Pedidos sobre o que você vê
+
+| Pedido | Como o mod resolve |
+| --- | --- |
+| “Troque a madeira desse telhado por madeira escura” | Mire numa telha. `replace_roof` segue as telhas conectadas dentro do limite de busca, preservando a rotação e a variante, inclusive cantos compatíveis. Se houver mais de uma família de telhas, informe a antiga em `match` ou selecione uma área menor. Se o pedido omitir o material novo, o cliente pede essa informação. |
+| “Corrija essas imperfeições nas rotações das telhas” | `align_roof` altera uma peça quando dois vizinhos opostos da mesma variante concordam na rotação. O plano informa quantas peças ficaram sem consenso. |
+| “Remova um nível do chão onde estou” | `lower_floor` usa o bloco logo abaixo do jogador. Sem dimensões, remove só esse bloco. Passe um `size` como `[5,1,5]` para uma camada maior. |
+| “Troque os cantos dessa construção por pilastras” | `corners` pede os limites da construção ou usa a seleção do Criativo. Troca os blocos existentes nas quatro colunas externas e preserva as telhas. O cliente local sugere a pilastra de tijolos de pedra quando o pedido não especifica o material. |
+| “Derrube essa parede” | `remove_wall` segue os blocos do mesmo tipo num plano vertical a partir do bloco mirado. Para controlar o alcance, passe uma área com espessura 1. |
+
+Para editar o bloco apontado ou o piso diretamente, os comandos comuns aceitam `reference:"look"` ou `reference:"ground"`. Ao interpretar uma referência, envie `expected_anchor` com a posição retornada pelo `context`. Se a mira ou o piso mudar antes da prévia, o servidor pede uma nova consulta. Após a prévia, `apply` trabalha nas coordenadas registradas e recusa o plano se os blocos observados tiverem mudado. Obras sem referência explícita usam a origem padrão três blocos à frente no plano horizontal. A análise de paredes e telhados é limitada a 12 blocos por eixo a partir do alvo e 768 blocos conectados. Para áreas maiores ou formas ambíguas, use uma seleção ou indique os limites.
+
+
+### Custos e áreas
+
+Em **Aventura**, o mod mostra quanto cada item exige, quanto existe no inventário e quanto falta. Conta barra rápida, armazenamento, mochila e utilidades. Cada bloco novo consome um item correspondente. Blocos já iguais não custam nada. Edições do mod de remover ou substituir não colocam materiais antigos no inventário nem geram drops. A prévia pode ser aplicada depois de reabastecer se a área continuar nas mesmas condições. Edições em Aventura consultam os eventos de colocação e quebra do servidor. A quebra manual segue as regras de saque do Hytale. [API de coleta de blocos do Hytale](https://docs.hytale.com/api/com/hypixel/hytale/server/core/modules/interaction/BlockHarvestUtils)
+
+Em **Criativo**, ferramentas do MCP e comandos nativos disponíveis operam sem custo de inventário. Use o editor nativo para estados de bloco, contêineres, blocos de múltiplas células, fluidos e outras edições que exigem a API própria do Hytale.
+
+O planejador trabalha em seções carregadas até 128 blocos do jogador por eixo, com até 32.768 células examinadas por região e 8.192 alterações por aplicação. Por padrão, obstáculos barram o plano inteiro. Passe `overwrite:true` para permitir sobreposição deliberada onde a operação aceita o campo.
+
+## Compilar
+
+São necessários JDK 25, Python 3 e o `HytaleServer.jar` da versão 0.8.3. O script de build usa o compilador do JDK e empacota o plugin sem baixar bibliotecas.
+
+```bash
+export HYTALE_SERVER_JAR="/caminho/para/HytaleServer.jar"
+scripts/build.sh
+```
+
+Também há um projeto Gradle para `./gradlew build`. A ponte segue [MCP tools por stdio](https://modelcontextprotocol.io/specification/2025-06-18/server/tools). A API Java usada é a da instalação local. [Referência oficial do Hytale](https://docs.hytale.com/)

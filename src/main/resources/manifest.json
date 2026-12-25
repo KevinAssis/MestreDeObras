@@ -1,0 +1,10 @@
+{
+  "Group": "LocalTools",
+  "Name": "MestreDeObras",
+  "Version": "0.2.0",
+  "Description": "Ferramentas de construção para agentes locais",
+  "ServerVersion": ">=0.8.3 <0.8.4",
+  "IncludesAssetPack": false,
+  "Dependencies": {"Hytale:BuilderTools": "*", "Hytale:PermissionsModule": "*"},
+  "Main": "dev.buildmcp.BuildPlugin"
+}

@@ -1,0 +1,256 @@
+#!/usr/bin/env python3
+"""Transforma um pedido em português em uma operação do Mestre de Obras."""
+import argparse
+import json
+import os
+import re
+import subprocess
+import sys
+from pathlib import Path
+from urllib.error import URLError
+from urllib.request import ProxyHandler, Request, build_opener
+
+from mcp import AREA, PLAN_FIELDS, call_world, schema
+
+DEFAULT_MODEL = "qwen2.5-coder:1.5b"
+LOCAL_HTTP = build_opener(ProxyHandler({}))
+PALETTE = {
+    "pedra": "Rock_Stone",
+    "tijolo de pedra": "Rock_Stone_Brick",
+    "basalto": "Rock_Basalt",
+    "arenito": "Rock_Sandstone",
+    "madeira": "Wood_Softwood_Planks",
+    "carvalho": "Wood_Oak_Trunk",
+    "terra": "Soil_Dirt",
+    "grama": "Soil_Grass",
+    "ar": "air",
+    "pilastra": "Rock_Stone_Brick_Pillar_Middle",
+    "pilastras": "Rock_Stone_Brick_Pillar_Middle",
+}
+ROOF_PALETTE = {
+    "madeira clara": "Wood_Lightwood_Roof",
+    "madeira escura": "Wood_Darkwood_Roof",
+    "basalto": "Rock_Basalt_Brick_Roof",
+    "pedra": "Rock_Stone_Brick_Roof",
+}
+def intent_schema(operations, fields):
+    properties = {"op": {"type": "string", "enum": operations}}
+    properties.update({key: value for key, value in PLAN_FIELDS.items() if key in fields.split()})
+    if "text" in fields.split():
+        properties["text"] = {"type": "string"}
+    return schema(properties, ["op"])
+
+
+REGION = "from to at size"
+OVERWRITABLE = set(PLAN_FIELDS["op"]["enum"]) - {
+    "remove", "remove_walls", "replace", "remove_wall", "lower_floor", "corners", "replace_roof", "align_roof",
+}
+FORMAT = {"oneOf": [
+    intent_schema(["place"], "at block reference"),
+    intent_schema(["box", "sphere", "cylinder", "pyramid"], REGION + " block hollow"),
+    intent_schema(["walls", "stairs"], REGION + " block"),
+    intent_schema(["cabin", "tower", "bridge"], REGION + " block accent"),
+    intent_schema(["remove", "remove_walls"], REGION + " match reference"),
+    intent_schema(["replace"], REGION + " block match reference"),
+    intent_schema(["line"], "from to block"),
+    intent_schema(["copy"], "from to at"),
+    intent_schema(["scale"], REGION),
+    intent_schema(["formula", "heightmap"], REGION + " block hollow expression"),
+    intent_schema(["remove_wall"], REGION),
+    intent_schema(["lower_floor"], "at size"),
+    intent_schema(["corners"], REGION + " block"),
+    intent_schema(["replace_roof"], "from to block match reference"),
+    intent_schema(["align_roof"], "from to reference"),
+    intent_schema(["inspect"], REGION),
+    intent_schema(["context", "undo"], ""),
+    intent_schema(["blocks", "native", "clarify"], "text"),
+]}
+
+PROMPT = """Converta um pedido de construção Hytale em um único objeto JSON. Ponha op primeiro.
+Use números absolutos [x,y,z] em at (origem) e from e to (cantos inclusivos).
+size é [largura X, altura Y, profundidade Z]. Omita coordenadas se não pedidas.
+Parede reta: box com profundidade 1. walls e remove_walls fazem ou removem as quatro laterais.
+Esfera: sphere com size=[diâmetro,diâmetro,diâmetro]. Oco, oca ou vazado usa hollow=true.
+Ponte: bridge. Torre: tower. Cabana: cabin. Escada: stairs. O material dos detalhes vai em accent.
+Para copiar: copy com from/to, at de destino. Para esticar ou encolher: scale com from/to e size final.
+Em replace, block é o novo material e match é o antigo. Em remove não inclua block.
+Se der uma expressão matemática, use formula e copie a expressão inteira para expression. formula ocupa onde expressão <= 0.
+heightmap usa a expressão como altura. x,y,z na expressão são locais. Use os materiais como escritos ou o ID exato.
+Use text só em native (comando do Hytale), blocks (busca) e clarify (pergunta). Evite inventar coordenadas.
+Se o pedido disser "na seleção", use a seleção do jogo sem repetir from/to. Em scale, size é o tamanho final.
+Para um bloco apontado, use reference="look". Para trocar a madeira do telhado, replace_roof exige o novo material.
+Para corrigir rotações do telhado, use align_roof. Para trocar cantos de uma construção por pilastras, use corners.
+Para remover um nível do piso sob o jogador, use lower_floor. Para derrubar uma só parede apontada, use remove_wall.
+Exemplos:
+"parede de pedra de 9 de largura por 4 de altura" => {"op":"box","size":[9,4,1],"block":"pedra"}
+"cabana 7 por 6 por 9 de madeira com telhado de pedra" => {"op":"cabin","size":[7,6,9],"block":"madeira","accent":"pedra"}
+"remova só as paredes da seleção" => {"op":"remove_walls"}
+"troque terra por pedra na seleção" => {"op":"replace","block":"pedra","match":"terra"}
+"redimensione a seleção para largura 12, altura 8 e profundidade 3" => {"op":"scale","size":[12,8,3]}
+"esfera oca de pedra diâmetro 7 na origem x=10 y=80 z=-5" => {"op":"sphere","at":[10,80,-5],"size":[7,7,7],"block":"pedra","hollow":true}
+"ponte com 4 de largura, 3 de altura e 12 de comprimento, pedra e corrimão de madeira" => {"op":"bridge","size":[4,3,12],"block":"pedra","accent":"madeira"}
+"em uma área 10x10x10, coloque pedra onde x^2+y^2+z^2-64 <= 0" => {"op":"formula","size":[10,10,10],"block":"pedra","expression":"x^2+y^2+z^2-64"}
+"troque esse telhado por madeira escura" => {"op":"replace_roof","block":"madeira escura"}
+"troque a madeira desse telhado" => {"op":"clarify","text":"Qual madeira você quer usar no telhado?"}
+"conserte as telhas que estão viradas errado" => {"op":"align_roof"}
+"remova um nível do chão onde estou" => {"op":"lower_floor"}
+"troque os cantos dessa construção por pilastras" => {"op":"corners","block":"pilastra"}
+"derrube essa parede" => {"op":"remove_wall"}"""
+
+
+def installed_gguf(model):
+    if not re.fullmatch(r"[\w.-]+(?::[\w.-]+)?", model):
+        return None
+    name, _, tag = model.partition(":")
+    base = Path(os.environ.get("OLLAMA_MODELS") or Path.home() / ".ollama" / "models")
+    manifest = base / "manifests" / "registry.ollama.ai" / "library" / name / (tag or "latest")
+    if not manifest.is_file():
+        return None
+    layers = json.loads(manifest.read_text(encoding="utf-8"))["layers"]
+    for layer in layers:
+        if layer["mediaType"] == "application/vnd.ollama.image.model":
+            blob = base / "blobs" / layer["digest"].replace(":", "-", 1)
+            if blob.is_file():
+                return blob
+    return None
+
+
+def llama(prompt, gguf, threads):
+    chatml = f"<|im_start|>system\n{PROMPT}<|im_end|>\n<|im_start|>user\n{prompt}<|im_end|>\n<|im_start|>assistant\n"
+    run = subprocess.run([
+        "llama-completion", "-m", str(gguf), "-p", chatml, "--no-conversation", "--no-display-prompt",
+        "--temp", "0", "--ctx-size", "2048", "-n", "230", "-ngl", "0",
+        "--threads", str(threads), "--json-schema", json.dumps(FORMAT),
+    ], stdin=subprocess.DEVNULL, capture_output=True, text=True, check=True, timeout=150)
+    output = run.stdout.strip()
+    result, end = json.JSONDecoder().raw_decode(output)
+    if output[end:].strip() not in {"", "[end of text]"}:
+        raise ValueError("O modelo retornou texto além do objeto JSON.")
+    return result
+
+
+def translate(prompt, model, gguf, threads):
+    if gguf:
+        return llama(prompt, gguf, threads)
+    payload = {
+        "model": model, "stream": False, "format": FORMAT, "keep_alive": "2m",
+        "options": {"temperature": 0, "num_ctx": 2048, "num_predict": 230, "num_thread": threads},
+        "messages": [{"role": "system", "content": PROMPT}, {"role": "user", "content": prompt}],
+    }
+    request = Request("http://127.0.0.1:11434/api/chat", json.dumps(payload).encode(),
+                      headers={"Content-Type": "application/json"})
+    try:
+        with LOCAL_HTTP.open(request, timeout=120) as response:
+            return json.loads(json.load(response)["message"]["content"])
+    except URLError as error:
+        local = installed_gguf(model)
+        if local is None:
+            raise ValueError(f"Ollama local indisponível para {model}.") from error
+        return llama(prompt, local, threads)
+
+
+def material_id(value, roof=False):
+    palette = ROOF_PALETTE if roof else PALETTE
+    alias = palette.get(value.strip().casefold(), value.strip())
+    if alias == "air":
+        return alias
+    result = call_world("blocks", {"query": alias})
+    if isinstance(result, dict) and "error" in result:
+        raise ValueError(result["error"])
+    for entry in result:
+        if entry["block"].casefold() == alias.casefold():
+            return entry["block"]
+    choices = [entry["block"] for entry in result if entry["simple"]]
+    if len(choices) == 1:
+        return choices[0]
+    if choices:
+        raise ValueError(f"Qual bloco você quer para «{value}»? Opções: {', '.join(choices[:8])}.")
+    raise ValueError(f"Não encontrei o material «{value}». Informe o ID do Hytale.")
+
+
+def run_intent(intent, apply, overwrite=False, context=None):
+    if not isinstance(intent, dict):
+        raise TypeError("O modelo não retornou um objeto.")
+    params = dict(intent)
+    operation = params.get("op")
+    if operation == "clarify":
+        return {"question": params.get("text") or "Qual operação ou material você quer usar?"}
+    if operation == "context":
+        return call_world("context", {})
+    if operation == "inspect":
+        return call_world("inspect", {key: params[key] for key in AREA if key in params})
+    if operation == "blocks":
+        return call_world("blocks", {"query": params.get("text", "")})
+    if operation == "native":
+        command = params.get("text", "")
+        return call_world("native", {"command": command, "help": not apply})
+    if operation == "undo":
+        return call_world("undo", {}) if apply else {"operation": "undo", "requires_apply": True}
+    if operation not in PLAN_FIELDS["op"]["enum"] or params.keys() - PLAN_FIELDS.keys():
+        raise ValueError("O modelo retornou uma operação ou campo inválido.")
+    params.pop("overwrite", None)
+    params.pop("expected_anchor", None)
+    if overwrite and operation in OVERWRITABLE:
+        params["overwrite"] = True
+    if operation == "replace_roof" and str(params.get("block", "")).strip().casefold() in {"", "madeira", "wood"}:
+        return {"question": "Qual material você quer usar no telhado? Por exemplo, madeira clara ou madeira escura."}
+    if operation == "corners" and not params.get("block"):
+        params["block"] = "pilastra"
+    explicit = any(key in params for key in ("at", "from", "to"))
+    if operation == "corners" and context is not None and not explicit and "size" not in params and "selection" not in context:
+        return {"question": "Selecione a construção no Criativo ou informe as coordenadas dos dois cantos opostos."}
+    reference = params.get("reference")
+    if not explicit and reference != "selection" and context is not None:
+        if operation == "lower_floor" or reference == "ground":
+            anchor = context.get("ground")
+        elif operation in {"replace_roof", "align_roof", "remove_wall"} or reference == "look":
+            anchor = context.get("target")
+        else:
+            anchor = None
+        if anchor:
+            params["expected_anchor"] = anchor["position"]
+    for field in ("block", "accent", "match"):
+        if field in params:
+            if not isinstance(params[field], str) or not params[field].strip():
+                raise ValueError(f"Informe o material em {field}.")
+            params[field] = material_id(params[field], roof=operation == "replace_roof")
+    preview = call_world("plan", params)
+    result = {"operation": params, "preview": preview}
+    if missing := preview.get("missing_materials"):
+        result["message"] = "Faltam " + ", ".join(f'{item["quantity"]}× {item["item"]}' for item in missing) + "."
+    if apply and preview.get("can_apply"):
+        result["execution"] = call_world("apply", {"plan_id": preview["plan_id"]})
+    return result
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("request", help="Pedido em português")
+    parser.add_argument("--model", default=DEFAULT_MODEL)
+    parser.add_argument("--gguf", type=Path, help="Qwen2.5 em GGUF para uso direto com llama.cpp")
+    parser.add_argument("--threads", type=int, choices=range(1, 17), default=4, metavar="1–16")
+    parser.add_argument("--overwrite", action="store_true", help="Permite que a construção substitua blocos no destino")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--apply", action="store_true", help="Confirma automaticamente a edição descrita no pedido")
+    mode.add_argument("--translate-only", action="store_true", help="Mostra o JSON do modelo sem consultar o jogo")
+    args = parser.parse_args()
+    try:
+        prompt = args.request
+        context = None
+        if not args.translate_only:
+            context = call_world("context", {})
+            if "error" in context:
+                raise ValueError(context["error"])
+            prompt = f'Contexto do jogo: {json.dumps(context, ensure_ascii=False)}\nPedido: {prompt}'
+        intent = translate(prompt, args.model, args.gguf, args.threads)
+        result = intent if args.translate_only else run_intent(intent, args.apply, args.overwrite, context)
+    except (TypeError, ValueError, OSError, subprocess.SubprocessError) as error:
+        print(str(error), file=sys.stderr)
+        return 1
+    print(json.dumps(result, ensure_ascii=False, indent=2))
+    outcomes = (result, result.get("preview", {}), result.get("execution", {})) if isinstance(result, dict) else ()
+    return int(any("error" in output for output in outcomes))
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
