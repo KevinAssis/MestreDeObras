@@ -6,6 +6,7 @@ import os
 import re
 import subprocess
 import sys
+import time
 from pathlib import Path
 from urllib.error import URLError
 from urllib.request import ProxyHandler, Request, build_opener
@@ -45,6 +46,15 @@ REGION = "from to at size"
 OVERWRITABLE = set(PLAN_FIELDS["op"]["enum"]) - {
     "remove", "remove_walls", "replace", "remove_wall", "lower_floor", "corners", "replace_roof", "align_roof",
     "carve", "tunnel", "cave", "railway",
+}
+ORIGIN = re.compile(
+    r"\b(?:em|na origem|no ponto|a origem (?:é|e|fica em))\s*[:=]?\s*"
+    r"\[\s*(-?\d{1,10})\s*,\s*(-?\d{1,10})\s*,\s*(-?\d{1,10})\s*\]",
+    re.IGNORECASE,
+)
+AT_OPERATIONS = {
+    "place", "box", "walls", "sphere", "cylinder", "pyramid", "formula", "heightmap", "cabin", "tower",
+    "bridge", "stairs", "cave", "carve", "lower_floor", "replace", "remove", "remove_walls",
 }
 FORMAT = {"oneOf": [
     intent_schema(["place"], "at block reference"),
@@ -131,7 +141,7 @@ def llama(prompt, gguf, threads):
     chatml = f"<|im_start|>system\n{PROMPT}<|im_end|>\n<|im_start|>user\n{prompt}<|im_end|>\n<|im_start|>assistant\n"
     run = subprocess.run([
         "llama-completion", "-m", str(gguf), "-p", chatml, "--no-conversation", "--no-display-prompt",
-        "--temp", "0", "--ctx-size", "2048", "-n", "230", "-ngl", "0",
+        "--temp", "0", "--ctx-size", str(4096 if len(prompt) > 1100 else 2048), "-n", "230", "-ngl", "0",
         "--threads", str(threads), "--json-schema", json.dumps(FORMAT),
     ], stdin=subprocess.DEVNULL, capture_output=True, text=True, check=True, timeout=150)
     output = run.stdout.strip()
@@ -146,7 +156,8 @@ def translate(prompt, model, gguf, threads):
         return llama(prompt, gguf, threads)
     payload = {
         "model": model, "stream": False, "format": FORMAT, "keep_alive": "2m",
-        "options": {"temperature": 0, "num_ctx": 2048, "num_predict": 230, "num_thread": threads},
+        "options": {"temperature": 0, "num_ctx": 4096 if len(prompt) > 1100 else 2048,
+                    "num_predict": 230, "num_thread": threads},
         "messages": [{"role": "system", "content": PROMPT}, {"role": "user", "content": prompt}],
     }
     request = Request("http://127.0.0.1:11434/api/chat", json.dumps(payload).encode(),
@@ -161,12 +172,12 @@ def translate(prompt, model, gguf, threads):
         return llama(prompt, local, threads)
 
 
-def material_id(value, roof=False):
+def material_id(value, roof=False, world=call_world):
     palette = ROOF_PALETTE if roof else PALETTE
     alias = palette.get(value.strip().casefold(), value.strip())
     if alias == "air":
         return alias
-    result = call_world("blocks", {"query": alias})
+    result = world("blocks", {"query": alias})
     if isinstance(result, dict) and "error" in result:
         raise ValueError(result["error"])
     for entry in result:
@@ -180,7 +191,7 @@ def material_id(value, roof=False):
     raise ValueError(f"Não encontrei o material «{value}». Informe o ID do Hytale.")
 
 
-def run_intent(intent, apply, overwrite=False, context=None):
+def run_intent(intent, apply, overwrite=False, context=None, world=call_world):
     if not isinstance(intent, dict):
         raise TypeError("O modelo não retornou um objeto.")
     params = dict(intent)
@@ -188,16 +199,16 @@ def run_intent(intent, apply, overwrite=False, context=None):
     if operation == "clarify":
         return {"question": params.get("text") or "Qual operação ou material você quer usar?"}
     if operation == "context":
-        return call_world("context", {})
+        return world("context", {})
     if operation == "inspect":
-        return call_world("inspect", {key: params[key] for key in AREA if key in params})
+        return world("inspect", {key: params[key] for key in AREA if key in params})
     if operation == "blocks":
-        return call_world("blocks", {"query": params.get("text", "")})
+        return world("blocks", {"query": params.get("text", "")})
     if operation == "native":
         command = params.get("text", "")
-        return call_world("native", {"command": command, "help": not apply})
+        return world("native", {"command": command, "help": not apply})
     if operation == "undo":
-        return call_world("undo", {}) if apply else {"operation": "undo", "requires_apply": True}
+        return world("undo", {}) if apply else {"operation": "undo", "requires_apply": True}
     if operation == "formula" and str(params.get("block", "")).strip().casefold() in {"air", "ar"}:
         operation = params["op"] = "carve"
         params.pop("block", None)
@@ -218,6 +229,15 @@ def run_intent(intent, apply, overwrite=False, context=None):
     if operation == "corners" and context is not None and not explicit and "size" not in params and "selection" not in context:
         return {"question": "Selecione a construção no Criativo ou informe as coordenadas dos dois cantos opostos."}
     reference = params.get("reference")
+    anchored_shapes = {"place", "box", "walls", "sphere", "cylinder", "pyramid", "formula", "heightmap",
+                       "cabin", "tower", "bridge", "stairs"}
+    if context and not explicit and reference is None and operation in anchored_shapes:
+        if operation == "place" or "size" in params or "selection" not in context:
+            if "default_origin" in context:
+                params["at"] = context["default_origin"]
+        else:
+            params["from"] = context["selection"]["from"]
+            params["to"] = context["selection"]["to"]
     if not explicit and reference != "selection" and context is not None:
         if operation == "lower_floor" or reference == "ground":
             anchor = context.get("ground")
@@ -231,42 +251,116 @@ def run_intent(intent, apply, overwrite=False, context=None):
         if field in params:
             if not isinstance(params[field], str) or not params[field].strip():
                 raise ValueError(f"Informe o material em {field}.")
-            params[field] = material_id(params[field], roof=operation == "replace_roof")
-    preview = call_world("plan", params)
+            params[field] = material_id(params[field], roof=operation == "replace_roof", world=world)
+    preview = world("plan", params)
     result = {"operation": params, "preview": preview}
     if missing := preview.get("missing_materials"):
         result["message"] = "Faltam " + ", ".join(f'{item["quantity"]}× {item["item"]}' for item in missing) + "."
     if apply and preview.get("can_apply"):
-        result["execution"] = call_world("apply", {"plan_id": preview["plan_id"]})
+        result["execution"] = world("apply", {"plan_id": preview["plan_id"]})
     return result
+
+
+def timed(timings, step, callback, *args):
+    start = time.monotonic_ns()
+    try:
+        return callback(*args)
+    finally:
+        timings[step] = timings.get(step, 0) + round((time.monotonic_ns() - start) / 1_000_000)
+
+
+def execute_request(request, context, options, world=call_world, timings=None):
+    if context is None:
+        prompt = request
+    else:
+        prompt = f'Contexto do jogo: {json.dumps(context, ensure_ascii=False)}\nPedido: {request}'
+    timings = {} if timings is None else timings
+    intent = timed(timings, "model", translate, prompt, options.model, options.gguf, options.threads)
+    origins = {tuple(map(int, match)) for match in ORIGIN.findall(request)}
+    if (isinstance(intent, dict) and intent.get("op") in AT_OPERATIONS and len(origins) == 1
+            and not any(key in intent for key in ("from", "to", "reference"))):
+        intent["at"] = list(origins.pop())
+    if options.expression is not None:
+        if intent.get("op") not in {"formula", "carve", "heightmap"}:
+            raise ValueError("--expression exige uma operação de fórmula, escavação por fórmula ou mapa de alturas.")
+        intent["expression"] = options.expression
+    if options.translate_only:
+        return intent
+
+    def timed_world(name, arguments):
+        return timed(timings, name, world, name, arguments)
+
+    return run_intent(intent, options.apply, options.overwrite, context, timed_world)
+
+
+def serve(options):
+    print("Agente do Mestre de Obras aguardando pedidos de /obra e /obras.", flush=True)
+    while True:
+        try:
+            job = call_world("prompt_next", {}, game_worker=True)
+        except (ValueError, OSError):
+            time.sleep(1)
+            continue
+        if "id" not in job:
+            time.sleep(.25)
+            continue
+        job_id = job["id"]
+
+        def world(name, arguments, *, active_id=job_id):
+            return call_world("prompt_tool", {"id": active_id, "tool": name, "arguments": arguments}, game_worker=True)
+
+        timings = {}
+        start = time.monotonic_ns()
+        try:
+            result = execute_request(job["text"], job["context"], options, world, timings)
+            if not isinstance(result, dict):
+                result = {"result": result}
+        except (TypeError, ValueError, OSError, subprocess.SubprocessError) as error:
+            result = {"error": str(error)[:500]}
+        timings["total"] = round((time.monotonic_ns() - start) / 1_000_000)
+        result["timings_ms"] = timings
+        try:
+            response = call_world("prompt_done", {"id": job_id, "result": result}, game_worker=True)
+            print(json.dumps({"id": job_id, "timings_ms": timings, "delivery": response}, ensure_ascii=False), flush=True)
+        except (ValueError, OSError) as error:
+            print(f"Resposta do jogo indisponível: {error}", file=sys.stderr)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("request", help="Pedido em português")
+    parser.add_argument("request", nargs="?", help="Pedido em português")
     parser.add_argument("--model", default=DEFAULT_MODEL)
     parser.add_argument("--gguf", type=Path, help="Qwen2.5 em GGUF para uso direto com llama.cpp")
     parser.add_argument("--threads", type=int, choices=range(1, 17), default=4, metavar="1–16")
     parser.add_argument("--overwrite", action="store_true", help="Permite sobreposição ou escavação do traçado de trilhos")
     parser.add_argument("--expression", help="Usa esta expressão literal em formula, carve ou heightmap")
+    parser.add_argument("--timings", action="store_true", help="Mostra tempos do modelo e das chamadas ao mundo")
     mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--serve", action="store_true", help="Recebe pedidos enviados no Hytale e devolve a prévia")
     mode.add_argument("--apply", action="store_true", help="Confirma automaticamente a edição descrita no pedido")
     mode.add_argument("--translate-only", action="store_true", help="Mostra o JSON do modelo sem consultar o jogo")
     args = parser.parse_args()
+    if args.serve:
+        if args.request is not None or args.expression is not None or args.overwrite:
+            parser.error("--serve recebe texto do jogo e usa a prévia padrão")
+        try:
+            return serve(args)
+        except KeyboardInterrupt:
+            return 0
+    if args.request is None:
+        parser.error("informe um pedido ou use --serve")
     try:
-        prompt = args.request
         context = None
+        timings = {}
+        start = time.monotonic_ns()
         if not args.translate_only:
-            context = call_world("context", {})
+            context = timed(timings, "context", call_world, "context", {})
             if "error" in context:
                 raise ValueError(context["error"])
-            prompt = f'Contexto do jogo: {json.dumps(context, ensure_ascii=False)}\nPedido: {prompt}'
-        intent = translate(prompt, args.model, args.gguf, args.threads)
-        if args.expression is not None:
-            if intent.get("op") not in {"formula", "carve", "heightmap"}:
-                raise ValueError("--expression exige uma operação de fórmula, escavação por fórmula ou mapa de alturas.")
-            intent["expression"] = args.expression
-        result = intent if args.translate_only else run_intent(intent, args.apply, args.overwrite, context)
+        result = execute_request(args.request, context, args, timings=timings)
+        if args.timings:
+            timings["total"] = round((time.monotonic_ns() - start) / 1_000_000)
+            print(json.dumps({"timings_ms": timings}), file=sys.stderr)
     except (TypeError, ValueError, OSError, subprocess.SubprocessError) as error:
         print(str(error), file=sys.stderr)
         return 1

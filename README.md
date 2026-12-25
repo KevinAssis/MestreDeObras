@@ -6,7 +6,7 @@ Mestre de Obras é um mod para o Hytale **0.8.3** que permite a agentes construi
 
 O arquivo ZIP da release contém o JAR, `mcp.py`, `natural.py` e este guia. Extraia o ZIP e preserve os dois scripts Python na mesma pasta. Também é possível compilar o JAR a partir do código-fonte.
 
-1. Instale o `mestre-de-obras-0.3.0.jar` no servidor (`mods/`) ou em `UserData/Mods/` no singleplayer e habilite o mod nas opções do mundo. No Flatpak, o diretório global padrão é `~/.var/app/com.hypixel.HytaleLauncher/data/Hytale/UserData/Mods/`. O launcher também abre o diretório correto pelo botão **User Data**. [Instalação de mods no Hytale](https://docs.hytale.com/creating-content/asset-packs/)
+1. Instale o `mestre-de-obras-0.4.0.jar` no servidor (`mods/`) ou em `UserData/Mods/` no singleplayer e habilite o mod nas opções do mundo. No Flatpak, o diretório global padrão é `~/.var/app/com.hypixel.HytaleLauncher/data/Hytale/UserData/Mods/`. O launcher também abre o diretório correto pelo botão **User Data**. [Instalação de mods no Hytale](https://docs.hytale.com/creating-content/asset-packs/)
 2. Dentro do mundo, execute `/mestredobras` com uma conta operadora ou com a permissão `buildmcp.use`. Use `/mestredobrasoff` para desvincular. Desconectar do jogo também revoga o vínculo.
 3. Use o cliente local em um terminal ou registre o MCP no seu agente. Se o jogo pausar o mundo enquanto estiver no terminal, volte ao jogo para que o servidor possa processar o pedido.
 
@@ -25,6 +25,21 @@ Sem `--apply`, o cliente mostra a operação interpretada, os limites, a contage
 O cliente usa o Ollama local com `qwen2.5-coder:1.5b`. Se o Ollama estiver inacessível, usa o GGUF já instalado no cache do Ollama com `llama-completion` e quatro threads de CPU. Para indicar o arquivo diretamente, passe `--gguf /caminho/modelo.gguf`. Para usar outro modelo no Ollama, passe `--model modelo:tag`. O fallback de GGUF usa o formato ChatML do Qwen2.5. `--translate-only` permite avaliar um pedido sem o Hytale aberto.
 
 Um modelo pequeno funciona melhor com um objetivo por pedido, dimensões explícitas e materiais conhecidos. Para compor uma vila, por exemplo, informe cada construção e destino, ou use um agente capaz de dividir o pedido em etapas e chame o mesmo MCP. A contagem de materiais, as fórmulas e a geometria são calculadas no servidor.
+
+### Enviar pedidos de dentro do jogo
+
+No mesmo computador em que roda o servidor do mundo, inicie o agente local. Ele usa o mesmo modelo e as mesmas ferramentas do cliente de terminal.
+
+```bash
+python3 natural.py --serve
+```
+
+- **Pedido rápido** — `/obra faça uma parede de pedra de 5 blocos de largura por 3 de altura` prepara uma prévia. Confira a área no chat e use `/obraaplicar` para confirmar.
+- **Pedido longo** — `/obras` abre um painel com campo multilinha, limite de 1.500 caracteres por pedido, resultado da prévia e botão **Aplicar plano**. **Alt+J** também abre o painel. Você pode mudar a combinação em **Configurações → Controles**, na seção do mod. O painel usa a interface interativa do Hytale. [Referência do campo multilinha](https://hytalemodding.dev/en/docs/official-documentation/custom-ui/type-documentation/elements/multilinetextfield)
+
+Os comandos usam a mesma permissão `buildmcp.use` do MCP e vinculam o jogador ao agente local. A posição e a mira usadas para interpretar o pedido são capturadas no envio. A prévia informa o custo, os blocos afetados e o tempo do modelo. A aplicação só acontece após confirmação do jogador. Este fluxo prepara operações de blocos com prévia. As demais ferramentas continuam disponíveis pelo MCP.
+
+No terminal do sistema, adicione `--timings` ao comando para registrar os tempos em milissegundos na saída de diagnóstico. As [medições com o cliente gráfico aberto](PERFORMANCE.md) incluem as etapas de modelo, prévia e aplicação.
 
 ### Qualquer cliente MCP
 

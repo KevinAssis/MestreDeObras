@@ -8,5 +8,5 @@ classes="$(mktemp -d)"
 trap 'rm -rf "$classes"' EXIT
 javac -encoding UTF-8 -cp "$HYTALE_SERVER_JAR" -d "$classes" src/main/java/dev/buildmcp/*.java
 artifact="build/libs/mestre-de-obras-$version.jar"
-jar --create --file "$artifact" -C "$classes" . -C src/main/resources manifest.json
+jar --create --file "$artifact" -C "$classes" . -C src/main/resources .
 realpath "$artifact"

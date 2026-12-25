@@ -1,0 +1,43 @@
+$C = "Common.ui";
+
+$C.@PageOverlay {
+    LayoutMode: Middle;
+    $C.@DecoratedContainer {
+        Anchor: (Width: 780, Height: 453);
+        Label {
+            Anchor: (Top: 24, Left: 32, Right: 32, Height: 36);
+            Text: "Mestre de Obras";
+            Style: (FontSize: 27, TextColor: #F5D998, RenderBold: true);
+        }
+        $C.@MultilineTextField #Prompt {
+            @Anchor = (Top: 75, Left: 32, Right: 32, Height: 147);
+            PlaceholderText: "Descreva o que quer construir ou editar…";
+            Style: (FontSize: 17, TextColor: #f2f5f7);
+            AutoFocus: true;
+        }
+        Label #Status {
+            Anchor: (Top: 242, Left: 32, Right: 32, Height: 38);
+            Style: (FontSize: 17, TextColor: #F5D998, Wrap: true);
+        }
+        Label #Detail {
+            Anchor: (Top: 287, Left: 32, Right: 32, Height: 86);
+            Style: (FontSize: 15, TextColor: #dae2ee, Wrap: true);
+        }
+        Group {
+            Anchor: (Left: 32, Right: 32, Bottom: 24, Height: 37);
+            LayoutMode: Left;
+            $C.@SmallSecondaryTextButton #Send {
+                @Anchor = (Width: 165);
+                @Text = "Gerar prévia";
+            }
+            $C.@SmallSecondaryTextButton #Apply {
+                @Anchor = (Width: 165, Left: 12);
+                @Text = "Aplicar plano";
+            }
+            $C.@SmallTertiaryTextButton #Close {
+                @Anchor = (Width: 100, Left: 12);
+                @Text = "Fechar";
+            }
+        }
+    }
+}

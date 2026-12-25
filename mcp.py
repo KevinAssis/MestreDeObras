@@ -94,8 +94,11 @@ INSTRUCTIONS = (
 )
 
 
-def call_world(name, arguments):
-    if not isinstance(name, str) or name not in TOOLS_BY_NAME or not isinstance(arguments, dict):
+def call_world(name, arguments, *, game_worker=False):
+    worker_calls = {"prompt_next", "prompt_tool", "prompt_done"}
+    if not isinstance(name, str) or not isinstance(arguments, dict) or (
+        name not in TOOLS_BY_NAME and (not game_worker or name not in worker_calls)
+    ):
         raise ValueError("Ferramenta ou argumentos inválidos.")
     home = Path(pwd.getpwuid(os.geteuid()).pw_dir)
     folder = Path(os.environ.get("HYTALE_BUILD_MCP_DIR") or home / ".hytale-build-mcp")
@@ -104,8 +107,7 @@ def call_world(name, arguments):
         if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.geteuid() or stat.S_IMODE(info.st_mode) != 0o700:
             raise ValueError(f"Caixa local com acesso inválido: {folder}")
         ready = json.loads((folder / "ready.json").read_text(encoding="utf-8"))
-        os.kill(ready["pid"], 0)
-    except (FileNotFoundError, ProcessLookupError) as exc:
+    except FileNotFoundError as exc:
         raise ValueError(f"O plugin Hytale não está ativo em {folder}.") from exc
 
     suffix = uuid.uuid4().hex + ".json"
@@ -147,7 +149,7 @@ def dispatch(method, params):
         version = params.get("protocolVersion")
         return {
             "protocolVersion": version if isinstance(version, str) and version in VERSIONS else LATEST,
-            "serverInfo": {"name": "mestre-de-obras", "version": "0.3.0"},
+            "serverInfo": {"name": "mestre-de-obras", "version": "0.4.0"},
             "capabilities": {"tools": {}},
             "instructions": INSTRUCTIONS,
         }
