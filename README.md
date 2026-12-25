@@ -6,7 +6,7 @@ Mestre de Obras é um mod para o Hytale **0.8.3** que permite a agentes construi
 
 O arquivo ZIP da release contém o JAR, `mcp.py`, `natural.py` e este guia. Extraia o ZIP e preserve os dois scripts Python na mesma pasta. Também é possível compilar o JAR a partir do código-fonte.
 
-1. Instale o `mestre-de-obras-0.2.0.jar` no servidor (`mods/`) ou em `UserData/Mods/` no singleplayer e habilite o mod nas opções do mundo. No Flatpak, o diretório global padrão é `~/.var/app/com.hypixel.HytaleLauncher/data/Hytale/UserData/Mods/`. O launcher também abre o diretório correto pelo botão **User Data**. [Instalação de mods no Hytale](https://docs.hytale.com/creating-content/asset-packs/)
+1. Instale o `mestre-de-obras-0.2.1.jar` no servidor (`mods/`) ou em `UserData/Mods/` no singleplayer e habilite o mod nas opções do mundo. No Flatpak, o diretório global padrão é `~/.var/app/com.hypixel.HytaleLauncher/data/Hytale/UserData/Mods/`. O launcher também abre o diretório correto pelo botão **User Data**. [Instalação de mods no Hytale](https://docs.hytale.com/creating-content/asset-packs/)
 2. Dentro do mundo, execute `/mestredobras` com uma conta operadora ou com a permissão `buildmcp.use`. Use `/mestredobrasoff` para desvincular. Desconectar do jogo também revoga o vínculo.
 3. Use o cliente local em um terminal ou registre o MCP no seu agente. Se o jogo pausar o mundo enquanto estiver no terminal, volte ao jogo para que o servidor possa processar o pedido.
 
@@ -86,7 +86,7 @@ Para editar o bloco apontado ou o piso diretamente, os comandos comuns aceitam `
 
 ### Custos e áreas
 
-Em **Aventura**, o mod mostra quanto cada item exige, quanto existe no inventário e quanto falta. Conta barra rápida, armazenamento, mochila e utilidades. Cada bloco novo consome um item correspondente. Blocos já iguais não custam nada. Edições do mod de remover ou substituir não colocam materiais antigos no inventário nem geram drops. A prévia pode ser aplicada depois de reabastecer se a área continuar nas mesmas condições. Edições em Aventura consultam os eventos de colocação e quebra do servidor. A quebra manual segue as regras de saque do Hytale. [API de coleta de blocos do Hytale](https://docs.hytale.com/api/com/hypixel/hytale/server/core/modules/interaction/BlockHarvestUtils)
+Em **Aventura**, o mod mostra quanto cada item exige, quanto existe no inventário e quanto falta. Conta barra rápida, armazenamento, mochila e utilidades. Cada bloco novo consome um item correspondente. Blocos já iguais não custam nada. Após remover ou substituir, o mod entrega ao inventário os itens definidos pelo saque do bloco. O que não couber cai perto do jogador. A saída de `apply` mostra `recovered` para o inventário e `dropped` para o chão. Os itens recuperados ficam disponíveis para a próxima obra. A prévia pode ser aplicada depois de reabastecer se a área continuar nas mesmas condições. Edições em Aventura consultam os eventos de colocação e quebra do servidor. A quebra manual segue as regras de saque do Hytale. [API de coleta de blocos do Hytale](https://docs.hytale.com/api/com/hypixel/hytale/server/core/modules/interaction/BlockHarvestUtils)
 
 Em **Criativo**, ferramentas do MCP e comandos nativos disponíveis operam sem custo de inventário. Use o editor nativo para estados de bloco, contêineres, blocos de múltiplas células, fluidos e outras edições que exigem a API própria do Hytale.
 

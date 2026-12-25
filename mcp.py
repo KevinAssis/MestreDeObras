@@ -75,7 +75,7 @@ INSTRUCTIONS = (
     "com a posição da mira retornada. Para cantos da construção, requeira uma seleção ou limites da construção. "
     "Use blocks para achar IDs e plan antes de apply. "
     "Use at/size para uma construção e from/to para selecionar uma região existente. "
-    "Em Aventura, responda com item e quantidade de missing_materials. Remover ou substituir pelo MCP não recupera itens. "
+    "Em Aventura, responda com item e quantidade de missing_materials. Após a aplicação, informe os itens de recovered (inventário) e dropped (chão), se houver. "
     "Use native para operações que dependem da seleção, do clipboard ou de assets nativos."
 )
 
@@ -133,7 +133,7 @@ def dispatch(method, params):
         version = params.get("protocolVersion")
         return {
             "protocolVersion": version if isinstance(version, str) and version in VERSIONS else LATEST,
-            "serverInfo": {"name": "mestre-de-obras", "version": "0.2.0"},
+            "serverInfo": {"name": "mestre-de-obras", "version": "0.2.1"},
             "capabilities": {"tools": {}},
             "instructions": INSTRUCTIONS,
         }

@@ -223,7 +223,7 @@ final class BuildSession {
         summary.put("missing_materials", bill.stream()
             .filter(item -> (int) item.get("missing") > 0 && !actor.creative())
             .map(item -> Map.of("item", item.get("item"), "quantity", item.get("missing"))).toList());
-        summary.put("recovered", Map.of());
+        summary.put("recovery", actor.creative() ? "none" : "inventory_or_drop");
         boolean enough = actor.creative() || materials.enough(need);
         summary.put("can_apply", !changes.isEmpty() && builder.blocked == 0 && enough);
         summary.put("reason", builder.blocked > 0 ? "occupied" : changes.isEmpty() ? "no_changes" : enough ? "ready" : "missing_materials");
@@ -483,6 +483,12 @@ final class BuildSession {
             }
         }
 
+        var recovery = new Recovery();
+        if (!plan.creative) {
+            for (Change change : plan.changes) {
+                if (breaksBlock(change)) recovery.collect(change.before().type());
+            }
+        }
         pending = null;
         var debit = actor.creative() ? List.<Materials.Debit>of() : materials.reserve(plan.need);
         commit(new WorldBlocks(actor.world), plan.changes, debit);
@@ -490,8 +496,10 @@ final class BuildSession {
             history.push(new Edit(actor.world, plan.changes));
             if (history.size() > 8) history.removeLast();
         }
+        var receipt = recovery.deliver(actor);
         return Map.of("status", "applied", "changed", plan.changes.size(),
-            "consumed", actor.creative() ? Map.of() : plan.need, "recovered", Map.of());
+            "consumed", plan.creative ? Map.of() : plan.need, "recovered", receipt.recovered(),
+            "dropped", receipt.dropped(), "recovery_unconfirmed", receipt.unconfirmed());
     }
 
     private static void validateObserved(Plan plan, WorldBlocks world) {
@@ -502,11 +510,15 @@ final class BuildSession {
         }
     }
 
+    private static boolean breaksBlock(Change change) {
+        return change.before().id() != 0 && change.before().id() != change.after().id();
+    }
+
     private static void checkAdventurePermission(Actor actor, Change change) {
         Point p = change.point();
         var target = new Vector3i(p.x(), p.y(), p.z());
         var chunks = actor.world.getChunkStore();
-        if (change.before().id() != 0 && change.before().id() != change.after().id()) {
+        if (breaksBlock(change)) {
             var hand = InventoryComponent.getItemInHand(actor.store, actor.ref);
             var event = new BreakBlockEvent(chunks, hand, new Vector3i(target), change.before().type());
             actor.store.invoke(actor.ref, event);
