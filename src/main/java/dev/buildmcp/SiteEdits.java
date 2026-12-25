@@ -81,8 +81,8 @@ final class SiteEdits {
         return inferred;
     }
 
-    static Box bounds(List<Point> points) {
-        Point min = points.getFirst();
+    static Box bounds(java.util.Collection<Point> points) {
+        Point min = points.iterator().next();
         Point max = min;
         for (Point point : points) {
             min = new Point(Math.min(min.x(), point.x()), Math.min(min.y(), point.y()), Math.min(min.z(), point.z()));

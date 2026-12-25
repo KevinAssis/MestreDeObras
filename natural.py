@@ -44,6 +44,7 @@ def intent_schema(operations, fields):
 REGION = "from to at size"
 OVERWRITABLE = set(PLAN_FIELDS["op"]["enum"]) - {
     "remove", "remove_walls", "replace", "remove_wall", "lower_floor", "corners", "replace_roof", "align_roof",
+    "carve", "tunnel", "cave", "railway",
 }
 FORMAT = {"oneOf": [
     intent_schema(["place"], "at block reference"),
@@ -55,7 +56,11 @@ FORMAT = {"oneOf": [
     intent_schema(["line"], "from to block"),
     intent_schema(["copy"], "from to at"),
     intent_schema(["scale"], REGION),
-    intent_schema(["formula", "heightmap"], REGION + " block hollow expression"),
+    intent_schema(["formula", "heightmap"], REGION + " block match hollow expression"),
+    intent_schema(["carve"], REGION + " match hollow expression"),
+    intent_schema(["tunnel"], "from to via width height profile block floor"),
+    intent_schema(["cave"], REGION + " rooms cover"),
+    intent_schema(["railway"], "from to via block floor grade_run clearance support_depth"),
     intent_schema(["remove_wall"], REGION),
     intent_schema(["lower_floor"], "at size"),
     intent_schema(["corners"], REGION + " block"),
@@ -74,8 +79,11 @@ Esfera: sphere com size=[diâmetro,diâmetro,diâmetro]. Oco, oca ou vazado usa 
 Ponte: bridge. Torre: tower. Cabana: cabin. Escada: stairs. O material dos detalhes vai em accent.
 Para copiar: copy com from/to, at de destino. Para esticar ou encolher: scale com from/to e size final.
 Em replace, block é o novo material e match é o antigo. Em remove não inclua block.
-Se der uma expressão matemática, use formula e copie a expressão inteira para expression. formula ocupa onde expressão <= 0.
+Copie a expressão matemática inteira para expression. Use formula para colocar blocos e carve para cavar ou apagar. Ambos selecionam expressão <= 0.
 heightmap usa a expressão como altura. x,y,z na expressão são locais. Use os materiais como escritos ou o ID exato.
+Para preencher só vazios use formula com match="air".
+Túnel: tunnel com from, to, width e height. Teto em arco é padrão. via é uma lista de pontos intermediários.
+Caverna: cave com at/size e rooms. Trilhos: railway com from/to, via opcional, floor para a base. Informe pontos reais.
 Use text só em native (comando do Hytale), blocks (busca) e clarify (pergunta). Evite inventar coordenadas.
 Se o pedido disser "na seleção", use a seleção do jogo sem repetir from/to. Em scale, size é o tamanho final.
 Para um bloco apontado, use reference="look". Para trocar a madeira do telhado, replace_roof exige o novo material.
@@ -90,12 +98,16 @@ Exemplos:
 "esfera oca de pedra diâmetro 7 na origem x=10 y=80 z=-5" => {"op":"sphere","at":[10,80,-5],"size":[7,7,7],"block":"pedra","hollow":true}
 "ponte com 4 de largura, 3 de altura e 12 de comprimento, pedra e corrimão de madeira" => {"op":"bridge","size":[4,3,12],"block":"pedra","accent":"madeira"}
 "em uma área 10x10x10, coloque pedra onde x^2+y^2+z^2-64 <= 0" => {"op":"formula","size":[10,10,10],"block":"pedra","expression":"x^2+y^2+z^2-64"}
+"escave uma região 7x7x7 em [4,60,8] usando (x-3)^2+(y-3)^2+(z-3)^2-4 <= 0" => {"op":"carve","at":[4,60,8],"size":[7,7,7],"expression":"(x-3)^2+(y-3)^2+(z-3)^2-4"}
 "troque esse telhado por madeira escura" => {"op":"replace_roof","block":"madeira escura"}
 "troque a madeira desse telhado" => {"op":"clarify","text":"Qual madeira você quer usar no telhado?"}
 "conserte as telhas que estão viradas errado" => {"op":"align_roof"}
 "remova um nível do chão onde estou" => {"op":"lower_floor"}
 "troque os cantos dessa construção por pilastras" => {"op":"corners","block":"pilastra"}
-"derrube essa parede" => {"op":"remove_wall"}"""
+"derrube essa parede" => {"op":"remove_wall"}
+"cave um túnel em arco de largura 5 e altura 4, de [0,70,0] até [16,70,8] passando por [10,70,0]" => {"op":"tunnel","from":[0,70,0],"to":[16,70,8],"via":[[10,70,0]],"width":5,"height":4}
+"escave três câmaras em uma região de 22 por 9 por 8 em [10,65,10]" => {"op":"cave","at":[10,65,10],"size":[22,9,8],"rooms":3}
+"faça uma linha de trilhos de [0,70,0] até [20,71,0], com base de pedra" => {"op":"railway","from":[0,70,0],"to":[20,71,0],"floor":"pedra"}"""
 
 
 def installed_gguf(model):
@@ -186,12 +198,18 @@ def run_intent(intent, apply, overwrite=False, context=None):
         return call_world("native", {"command": command, "help": not apply})
     if operation == "undo":
         return call_world("undo", {}) if apply else {"operation": "undo", "requires_apply": True}
+    if operation == "formula" and str(params.get("block", "")).strip().casefold() in {"air", "ar"}:
+        operation = params["op"] = "carve"
+        params.pop("block", None)
     if operation not in PLAN_FIELDS["op"]["enum"] or params.keys() - PLAN_FIELDS.keys():
         raise ValueError("O modelo retornou uma operação ou campo inválido.")
     params.pop("overwrite", None)
+    params.pop("excavate", None)
     params.pop("expected_anchor", None)
     if overwrite and operation in OVERWRITABLE:
         params["overwrite"] = True
+    if overwrite and operation == "railway":
+        params["excavate"] = True
     if operation == "replace_roof" and str(params.get("block", "")).strip().casefold() in {"", "madeira", "wood"}:
         return {"question": "Qual material você quer usar no telhado? Por exemplo, madeira clara ou madeira escura."}
     if operation == "corners" and not params.get("block"):
@@ -209,7 +227,7 @@ def run_intent(intent, apply, overwrite=False, context=None):
             anchor = None
         if anchor:
             params["expected_anchor"] = anchor["position"]
-    for field in ("block", "accent", "match"):
+    for field in ("block", "accent", "match", "floor"):
         if field in params:
             if not isinstance(params[field], str) or not params[field].strip():
                 raise ValueError(f"Informe o material em {field}.")
@@ -229,7 +247,8 @@ def main():
     parser.add_argument("--model", default=DEFAULT_MODEL)
     parser.add_argument("--gguf", type=Path, help="Qwen2.5 em GGUF para uso direto com llama.cpp")
     parser.add_argument("--threads", type=int, choices=range(1, 17), default=4, metavar="1–16")
-    parser.add_argument("--overwrite", action="store_true", help="Permite que a construção substitua blocos no destino")
+    parser.add_argument("--overwrite", action="store_true", help="Permite sobreposição ou escavação do traçado de trilhos")
+    parser.add_argument("--expression", help="Usa esta expressão literal em formula, carve ou heightmap")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--apply", action="store_true", help="Confirma automaticamente a edição descrita no pedido")
     mode.add_argument("--translate-only", action="store_true", help="Mostra o JSON do modelo sem consultar o jogo")
@@ -243,6 +262,10 @@ def main():
                 raise ValueError(context["error"])
             prompt = f'Contexto do jogo: {json.dumps(context, ensure_ascii=False)}\nPedido: {prompt}'
         intent = translate(prompt, args.model, args.gguf, args.threads)
+        if args.expression is not None:
+            if intent.get("op") not in {"formula", "carve", "heightmap"}:
+                raise ValueError("--expression exige uma operação de fórmula, escavação por fórmula ou mapa de alturas.")
+            intent["expression"] = args.expression
         result = intent if args.translate_only else run_intent(intent, args.apply, args.overwrite, context)
     except (TypeError, ValueError, OSError, subprocess.SubprocessError) as error:
         print(str(error), file=sys.stderr)

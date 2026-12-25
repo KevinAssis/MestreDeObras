@@ -57,10 +57,10 @@ final class Shapes {
             case "cylinder" -> square(x, s.x()) + square(z, s.z()) <= 1;
             case "pyramid" -> Math.abs(2 * x - s.x() + 1) < 1 + s.x() * (1.0 - (double) y / s.y())
                 && Math.abs(2 * z - s.z() + 1) < 1 + s.z() * (1.0 - (double) y / s.y());
-            case "formula", "heightmap" -> {
+            case "formula", "carve", "heightmap" -> {
                 double value = formula.eval(x, y, z);
                 if (!Double.isFinite(value)) throw new IllegalArgumentException("Fórmula indefinida em [" + x + "," + y + "," + z + "].");
-                yield shape.equals("formula") ? value <= 0 : y <= Math.floor(value);
+                yield shape.equals("heightmap") ? y <= Math.floor(value) : value <= 0;
             }
             default -> throw new IllegalArgumentException("Operação desconhecida: " + shape);
         };

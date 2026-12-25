@@ -25,19 +25,31 @@ OPERATIONS = [
     "place", "box", "walls", "replace", "remove", "remove_walls", "line", "sphere", "cylinder",
     "pyramid", "formula", "heightmap", "copy", "scale", "cabin", "tower", "bridge", "stairs",
     "remove_wall", "lower_floor", "corners", "replace_roof", "align_roof",
+    "tunnel", "cave", "railway", "carve",
 ]
 PLAN_FIELDS = {
     "op": {**TEXT, "enum": OPERATIONS},
     **AREA,
     "block": {**TEXT, "description": "ID do material. Consulte blocks se não conhecer."},
     "accent": {**TEXT, "description": "Material secundário para cabin, tower ou bridge."},
-    "match": {**TEXT, "description": "ID de origem para replace, replace_roof, remove ou remove_walls. air significa ar."},
+    "match": {**TEXT, "description": "ID dos blocos afetados em remoção, substituição ou fórmula. air restringe aos vazios."},
     "overwrite": {**BOOL, "description": "Permite sobrescrever obstáculos. Padrão false."},
     "hollow": {**BOOL, "description": "Casca de um bloco em box, sphere, cylinder, pyramid, formula ou heightmap."},
-    "expression": {**TEXT, "description": "x,y,z locais começando em zero. formula preenche f<=0; heightmap preenche até a altura f."},
+    "expression": {**TEXT, "description": "Fórmula escrita pelo agente ou jogador. x,y,z locais. formula preenche f<=0; carve escava f<=0; heightmap usa f como altura."},
     "reference": {**TEXT, "enum": ["look", "ground", "selection"],
                   "description": "Use look para o bloco mirado e ground para o piso. Nas operações de telhado, use look ou selection."},
     "expected_anchor": {**POINT, "description": "Posição da mira ou piso retornada no context. Recusa o plano se a referência mudar."},
+    "via": {"type": "array", "items": POINT, "maxItems": 12, "description": "Pontos absolutos intermediários de tunnel ou railway."},
+    "width": {"type": "integer", "minimum": 2, "maximum": 17, "description": "Largura nominal do túnel."},
+    "height": {"type": "integer", "minimum": 2, "maximum": 15, "description": "Altura livre do túnel."},
+    "profile": {**TEXT, "enum": ["arched", "flat"], "description": "Perfil do teto, em arco por padrão."},
+    "floor": {**TEXT, "description": "ID do piso do túnel ou da base e pilares da linha de trilhos."},
+    "rooms": {"type": "integer", "minimum": 1, "maximum": 6, "description": "Câmaras conectadas na caverna."},
+    "cover": {"type": "integer", "minimum": 0, "maximum": 8, "description": "Camadas sólidas mínimas acima da caverna. Padrão 2."},
+    "grade_run": {"type": "integer", "minimum": 2, "maximum": 24, "description": "Distância horizontal mínima entre degraus do trilho. Padrão 4."},
+    "clearance": {"type": "integer", "minimum": 0, "maximum": 8, "description": "Espaço livre acima da linha de trilhos. Padrão 2."},
+    "excavate": {**BOOL, "description": "Autoriza a linha de trilhos a abrir passagem em terreno ocupado."},
+    "support_depth": {"type": "integer", "minimum": 0, "maximum": 24, "description": "Profundidade máxima dos pilares sob o leito. Requer floor."},
 }
 
 
@@ -62,7 +74,9 @@ TOOLS = [
          "copy exige destino at. scale usa size; sem at, redimensiona a origem no lugar. cabin, tower, bridge e stairs são modelos completos. "
          "bridge e stairs seguem +Z. Para parede reta use box com espessura 1. remove_wall usa a parede na mira ou área. "
          "lower_floor remove uma camada sob os pés. corners usa a seleção ou área da construção. replace_roof troca o material "
-         "preservando peças e rotações, align_roof corrige rotações quando vizinhos concordam. Só execute apply se can_apply for true.",
+         "preservando peças e rotações, align_roof corrige rotações quando vizinhos concordam. tunnel liga from, via e to com teto em arco. "
+         "cave escava câmaras em uma região. railway liga from, via e to com trilho nativo, curvas e rampas. "
+         "Use formula com match=air para preencher vazios e carve para escavar pela expressão. Só execute apply se can_apply for true.",
          PLAN_FIELDS, ["op"], True),
     tool("apply", "Execute plan_id após conferir área e materiais. Aventura consome itens e recusa o pedido se eles faltarem.", {"plan_id": TEXT}, ["plan_id"]),
     tool("undo", "Desfaça a última edição própria do MCP no Criativo.", {}),
@@ -133,7 +147,7 @@ def dispatch(method, params):
         version = params.get("protocolVersion")
         return {
             "protocolVersion": version if isinstance(version, str) and version in VERSIONS else LATEST,
-            "serverInfo": {"name": "mestre-de-obras", "version": "0.2.1"},
+            "serverInfo": {"name": "mestre-de-obras", "version": "0.3.0"},
             "capabilities": {"tools": {}},
             "instructions": INSTRUCTIONS,
         }

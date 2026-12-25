@@ -53,7 +53,8 @@ final class WorldBlocks {
         return simple.computeIfAbsent(block, value -> {
             if (value.id == 0) return true;
             var type = value.type();
-            if (type == null || type.isUnknown() || (!roof(type) && (type.isState() || type.getState() != null))
+            if (type == null || type.isUnknown()
+                || (!roof(type) && type.getRailConfig(value.rotation) == null && (type.isState() || type.getState() != null))
                 || type.getBlockEntity() != null || type.isDoor() || type.getBench() != null) return false;
             var boxes = BlockBoundingBoxes.getAssetMap().getAsset(type.getHitboxTypeIndex());
             if (boxes == null || boxes.get(value.rotation) == null) return false;

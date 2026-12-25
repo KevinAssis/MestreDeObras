@@ -6,6 +6,7 @@ import com.hypixel.hytale.component.Ref;
 import com.hypixel.hytale.component.Store;
 import com.hypixel.hytale.math.util.ChunkUtil;
 import com.hypixel.hytale.math.vector.Transform;
+import com.hypixel.hytale.protocol.BlockMaterial;
 import com.hypixel.hytale.protocol.GameMode;
 import com.hypixel.hytale.server.core.asset.type.blocktype.config.BlockType;
 import com.hypixel.hytale.server.core.asset.type.blocktype.config.RotationTuple;
@@ -38,7 +39,7 @@ final class BuildSession {
     private static final long PLAN_LIFETIME = Duration.ofMinutes(5).toNanos();
     private static final Set<String> OPS = Set.of("place", "box", "walls", "remove", "remove_walls", "replace",
         "sphere", "cylinder", "pyramid", "line", "formula", "heightmap", "cabin", "tower", "bridge", "stairs", "copy", "scale",
-        "remove_wall", "lower_floor", "corners", "replace_roof", "align_roof");
+        "remove_wall", "lower_floor", "corners", "replace_roof", "align_roof", "carve", "tunnel", "cave", "railway");
 
     private record Change(Point point, Block before, Block after) {}
     private record Edit(World world, List<Change> changes) {}
@@ -146,6 +147,8 @@ final class BuildSession {
         Box target;
         if (Set.of("remove_wall", "lower_floor", "corners", "replace_roof", "align_roof").contains(op)) {
             target = contextual(op, input, builder);
+        } else if (Set.of("tunnel", "cave", "railway").contains(op)) {
+            target = infrastructure(op, input, builder);
         } else if (op.equals("copy") || op.equals("scale")) {
             Input.fields(input, op.equals("copy") ? Set.of("op", "from", "to", "at", "overwrite")
                 : Set.of("op", "from", "to", "at", "size", "overwrite"));
@@ -159,15 +162,15 @@ final class BuildSession {
             builder.transform(source, target, inPlace, Input.flag(input, "overwrite"));
         } else {
             var fields = new java.util.HashSet<>(Set.of("op", "from", "to", "at", "size"));
-            boolean erase = op.equals("remove") || op.equals("remove_walls");
+            boolean erase = op.equals("remove") || op.equals("remove_walls") || op.equals("carve");
             boolean replace = op.equals("replace");
-            boolean formula = op.equals("formula") || op.equals("heightmap");
+            boolean formula = op.equals("formula") || op.equals("heightmap") || op.equals("carve");
             if (op.equals("place")) fields = new java.util.HashSet<>(Set.of("op", "at"));
             if (op.equals("line")) fields = new java.util.HashSet<>(Set.of("op", "from", "to"));
             if (!erase) fields.add("block");
             if (!erase && !replace) fields.add("overwrite");
-            if (erase || replace) fields.add("match");
-            if (Set.of("box", "sphere", "cylinder", "pyramid", "formula", "heightmap").contains(op)) fields.add("hollow");
+            if (erase || replace || formula) fields.add("match");
+            if (Set.of("box", "sphere", "cylinder", "pyramid", "formula", "heightmap", "carve").contains(op)) fields.add("hollow");
             if (Set.of("cabin", "bridge", "tower").contains(op)) fields.add("accent");
             if (formula) fields.add("expression");
             if (!op.equals("line")) {
@@ -175,13 +178,16 @@ final class BuildSession {
                 fields.add("expected_anchor");
             }
             Input.fields(input, fields);
+            if (op.equals("carve") && input.has("size") && !input.has("at") && !input.has("reference")) {
+                throw new IllegalArgumentException("Para escavar com size, indique at ou uma referência.");
+            }
             input = withReference(input, actor);
             Point start = Input.point(input, "from", null);
             Point end = Input.point(input, "to", null);
             target = switch (op) {
                 case "place" -> Box.sized(Input.point(input, "at", actor.origin()), new Point(1, 1, 1));
                 case "line" -> Box.between(requiredPoint(input, "from"), requiredPoint(input, "to"));
-                case "remove", "remove_walls", "replace" ->
+                case "remove", "remove_walls", "replace", "carve" ->
                     input.has("at") || input.has("size") ? area(input, actor) : selection(input, actor);
                 default -> area(input, actor);
             };
@@ -215,6 +221,8 @@ final class BuildSession {
         summary.put("bounds", bounds(target));
         if (source != null) summary.put("source", bounds(source));
         summary.put("changed", changes.size());
+        summary.put("excavated", changes.stream().filter(change -> change.after().id() == 0).count());
+        if (op.equals("railway")) summary.put("rail_length", builder.railLength);
         summary.put("blocked", builder.blocked);
         if (op.equals("align_roof")) summary.put("without_rotation_consensus", builder.withoutRotationConsensus);
         summary.put("mode", actor.player.getGameMode().name());
@@ -230,6 +238,126 @@ final class BuildSession {
         pending = new Plan(id, System.nanoTime(), actor.world, actor.creative(), target, source,
             Map.copyOf(builder.observed), changes, need, builder.blocked);
         return summary;
+    }
+
+    private static Box infrastructure(String op, JsonObject input, Planner builder) {
+        if (op.equals("cave")) {
+            Input.fields(input, Set.of("op", "from", "to", "at", "size", "rooms", "cover"));
+            if (input.has("size") && !input.has("at")) throw new IllegalArgumentException("Para cavar uma caverna com size, indique at.");
+            Box volume = explicitArea(input) ? area(input, builder.actor) : selection(input, builder.actor);
+            volume.validate(builder.actor.position(), ChunkUtil.HEIGHT);
+            int cover = Input.bounded(input, "cover", 2, 0, 8);
+            int rooms = Input.bounded(input, "rooms", 2, 1, 6);
+            var cavity = Excavation.cave(volume, rooms, cover);
+            if (cover > 0) {
+                Map<Point, Integer> ceiling = new HashMap<>();
+                for (Point p : cavity) ceiling.merge(new Point(p.x(), 0, p.z()), p.y(), Math::max);
+                ceiling.forEach((column, y) -> {
+                    for (int dy = 1; dy <= cover; dy++) {
+                        if (!solid(builder.get(column.plus(0, y + dy, 0)))) {
+                            throw new IllegalArgumentException("Cobertura de rocha insuficiente perto de " + column.plus(0, y, 0) + ".");
+                        }
+                    }
+                });
+            }
+            cavity.forEach(point -> builder.put(point, Block.AIR, true));
+            return volume;
+        }
+
+        Input.fields(input, op.equals("tunnel")
+            ? Set.of("op", "from", "to", "via", "width", "height", "profile", "block", "floor")
+            : Set.of("op", "from", "to", "via", "block", "floor", "grade_run", "clearance", "excavate", "support_depth"));
+        var controls = new ArrayList<Point>();
+        controls.add(requiredPoint(input, "from"));
+        controls.addAll(Input.points(input, "via"));
+        controls.add(requiredPoint(input, "to"));
+        SiteEdits.bounds(controls).validate(builder.actor.position(), ChunkUtil.HEIGHT);
+        for (int i = 1; i < controls.size(); i++) {
+            if (controls.get(i).x() == controls.get(i - 1).x() && controls.get(i).z() == controls.get(i - 1).z()) {
+                throw new IllegalArgumentException("O trajeto precisa avançar horizontalmente entre pontos consecutivos.");
+            }
+        }
+        return op.equals("tunnel") ? tunnel(input, controls, builder) : railway(input, controls, builder);
+    }
+
+    private static Box tunnel(JsonObject input, List<Point> controls, Planner builder) {
+        int width = Input.bounded(input, "width", 5, 2, 17);
+        int height = Input.bounded(input, "height", 5, 2, 15);
+        String profile = Input.string(input, "profile", "arched");
+        if (!Set.of("arched", "flat").contains(profile)) throw new IllegalArgumentException("profile deve ser arched ou flat.");
+        Block lining = input.has("block") ? material(input, "block", null, builder.world) : null;
+        Block floor = input.has("floor") ? material(input, "floor", null, builder.world) : null;
+        var cavity = Excavation.tunnel(controls, width, height, profile.equals("arched"));
+        Map<Point, Block> design = new LinkedHashMap<>();
+        for (Point p : cavity) design.put(p, Block.AIR);
+        for (Point p : cavity) {
+            if (lining != null) {
+                for (Point neighbor : List.of(p.plus(1, 0, 0), p.plus(-1, 0, 0), p.plus(0, 0, 1),
+                        p.plus(0, 0, -1), p.plus(0, 1, 0))) {
+                    if (withinPortals(neighbor, controls, width + 2)) design.putIfAbsent(neighbor, lining);
+                }
+            }
+            Point below = p.plus(0, -1, 0);
+            if (floor != null && !cavity.contains(below)) design.put(below, floor);
+        }
+        Box result = SiteEdits.bounds(design.keySet());
+        result.validate(builder.actor.position(), ChunkUtil.HEIGHT);
+        design.forEach((point, block) -> builder.put(point, block, true));
+        return result;
+    }
+
+    private static boolean withinPortals(Point point, List<Point> controls, int radius) {
+        for (int i : new int[]{0, controls.size() - 1}) {
+            Point end = controls.get(i);
+            Point inner = controls.get(i == 0 ? 1 : i - 1);
+            int dx = point.x() - end.x();
+            int dz = point.z() - end.z();
+            if (dx * dx + dz * dz <= radius * radius
+                && dx * (inner.x() - end.x()) + dz * (inner.z() - end.z()) < 0) return false;
+        }
+        return true;
+    }
+
+    private static Box railway(JsonObject input, List<Point> controls, Planner builder) {
+        int grade = Input.bounded(input, "grade_run", 4, 2, 24);
+        int clearance = Input.bounded(input, "clearance", 2, 0, 8);
+        int depth = Input.bounded(input, "support_depth", 0, 0, 24);
+        boolean excavate = Input.flag(input, "excavate");
+        Block floor = input.has("floor") ? material(input, "floor", null, builder.world) : null;
+        if (depth > 0 && floor == null) throw new IllegalArgumentException("Informe floor para construir os apoios.");
+        Block base = new Block(WorldBlocks.id(Input.string(input, "block", "Rail")), 0);
+        if (base.type().getRailConfig(0) == null || base.type().isState()) {
+            throw new IllegalArgumentException("block deve ser o ID base de um trilho do Hytale.");
+        }
+        var path = Railway.path(controls, grade);
+        var route = SiteEdits.bounds(path);
+        var bounds = new Box(route.min().plus(0, -1 - depth, 0), route.max().plus(0, clearance, 0));
+        bounds.validate(builder.actor.position(), ChunkUtil.HEIGHT);
+        builder.railLength = path.size();
+        for (int i = 0; i < path.size(); i++) {
+            Point p = path.get(i);
+            Point bed = p.plus(0, -1, 0);
+            Cell existing = builder.get(bed);
+            if (!solid(existing)) {
+                if (floor == null) throw new IllegalArgumentException("Falta base sob o trilho em " + p + ". Informe floor.");
+                builder.put(bed, floor, excavate);
+                for (int j = 1; j <= depth; j++) {
+                    Point support = bed.plus(0, -j, 0);
+                    if (solid(builder.get(support))) break;
+                    if (j == depth) throw new IllegalArgumentException("O apoio não alcança terra em " + p + ". Aumente support_depth.");
+                    builder.put(support, floor, excavate);
+                }
+            }
+            Cell old = builder.get(p);
+            var rail = Railway.rail(path, i, base.type());
+            builder.put(p, rail, excavate || (!old.special() && old.block().type().getRailConfig(old.block().rotation()) != null));
+            for (int y = 1; y <= clearance; y++) builder.put(p.plus(0, y, 0), Block.AIR, excavate);
+        }
+        return bounds;
+    }
+
+    private static boolean solid(Cell cell) {
+        return !cell.special() && cell.block().id() != 0 && cell.block().type().getMaterial() == BlockMaterial.Solid;
     }
 
     private static Box contextual(String op, JsonObject input, Planner builder) {
@@ -398,6 +526,7 @@ final class BuildSession {
         final Map<String, Integer> need = new TreeMap<>();
         int blocked;
         int withoutRotationConsensus;
+        int railLength;
 
         Planner(Actor actor) {
             this.actor = actor;

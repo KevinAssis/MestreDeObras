@@ -1,12 +1,11 @@
-## Mestre de Obras 0.2.1
+## Mestre de Obras 0.3.0
 
-Primeira versão preparada para distribuição, compatível com Hytale Server 0.8.3 e Java 25. Inclui o JAR do mod e os scripts Python do servidor MCP e do cliente local.
+Compatível com Hytale Server 0.8.3 e Java 25. O pacote inclui o JAR, o servidor MCP e o cliente local em português.
 
-- Contexto com posição, direção da mira, bloco apontado, piso sob os pés e seleção do Criativo.
-- Troca de material de telhado preservando rotações e variantes compatíveis. Correção de rotações quando telhas vizinhas concordam.
-- Demolição de uma parede na mira, remoção de uma camada de piso e transformação dos cantos de uma seleção em pilastras.
-- Operações de região, formas, redimensionamento, fórmulas, cabanas, pontes, torres e escadas.
-- Prévia com custo por item. Em Aventura, a aplicação exige e consome os itens necessários. Ao quebrar ou substituir, o mod devolve os itens definidos pelo saque do bloco e deixa no chão o que não couber no inventário.
-- Acesso aos comandos do BuilderTools no Criativo e histórico para as edições próprias do mod.
+- Túneis com teto em arco, curvas guiadas por pontos intermediários, revestimento e piso.
+- Cavernas com câmaras conectadas e verificação de cobertura sólida.
+- Linhas de trilho nativo com curvas, rampas, base opcional, cortes no terreno e apoios.
+- Fórmulas próprias para preencher lacunas, escavar e gerar alturas. O texto é avaliado pelo interpretador matemático do mod durante a prévia.
+- As operações novas usam a mesma validação de inventário em Aventura. Os materiais recuperados vão para o inventário e o excedente cai perto do jogador.
 
-Copie o JAR para a pasta de mods, habilite-o no mundo e digite `/mestredobras` como operador. Use o README para configurar o cliente MCP ou rodar pedidos em português com um modelo local.
+Use o README para ver parâmetros e exemplos de pedidos.

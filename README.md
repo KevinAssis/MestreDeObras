@@ -6,7 +6,7 @@ Mestre de Obras é um mod para o Hytale **0.8.3** que permite a agentes construi
 
 O arquivo ZIP da release contém o JAR, `mcp.py`, `natural.py` e este guia. Extraia o ZIP e preserve os dois scripts Python na mesma pasta. Também é possível compilar o JAR a partir do código-fonte.
 
-1. Instale o `mestre-de-obras-0.2.1.jar` no servidor (`mods/`) ou em `UserData/Mods/` no singleplayer e habilite o mod nas opções do mundo. No Flatpak, o diretório global padrão é `~/.var/app/com.hypixel.HytaleLauncher/data/Hytale/UserData/Mods/`. O launcher também abre o diretório correto pelo botão **User Data**. [Instalação de mods no Hytale](https://docs.hytale.com/creating-content/asset-packs/)
+1. Instale o `mestre-de-obras-0.3.0.jar` no servidor (`mods/`) ou em `UserData/Mods/` no singleplayer e habilite o mod nas opções do mundo. No Flatpak, o diretório global padrão é `~/.var/app/com.hypixel.HytaleLauncher/data/Hytale/UserData/Mods/`. O launcher também abre o diretório correto pelo botão **User Data**. [Instalação de mods no Hytale](https://docs.hytale.com/creating-content/asset-packs/)
 2. Dentro do mundo, execute `/mestredobras` com uma conta operadora ou com a permissão `buildmcp.use`. Use `/mestredobrasoff` para desvincular. Desconectar do jogo também revoga o vínculo.
 3. Use o cliente local em um terminal ou registre o MCP no seu agente. Se o jogo pausar o mundo enquanto estiver no terminal, volte ao jogo para que o servidor possa processar o pedido.
 
@@ -69,6 +69,35 @@ Exemplos de argumentos para `plan`
 {"op":"scale","from":[24,80,12],"to":[32,83,18],"size":[14,4,7]}
 {"op":"replace","from":[24,80,12],"to":[32,83,18],"match":"Soil_Dirt","block":"Rock_Stone"}
 {"op":"heightmap","at":[24,80,12],"size":[20,10,12],"block":"Rock_Stone","expression":"4+2*sin(x/3)+cos(z/2)"}
+```
+
+### Túneis, cavernas e trilhos
+
+- **`tunnel`** liga `from` a `to` pelo nível do piso livre. Use `via` para passar por até 12 pontos intermediários. O eixo é interpolado numa curva e convertido em blocos. O perfil padrão é `arched`. Use `profile:"flat"` para teto plano. `width` e `height` controlam a seção. `block` reveste paredes e teto, e `floor` coloca o piso abaixo da passagem.
+- **`cave`** escava câmaras conectadas em `at/size`, em `from/to` ou na seleção do Criativo. `rooms` define a quantidade de câmaras. `cover` exige camadas sólidas sobre a cavidade, com padrão 2.
+- **`railway`** coloca trilhos nativos retos, curvos e inclinados. `from`, `via` e `to` usam a altura dos trilhos. `floor` fornece material para o leito quando falta chão. `grade_run` define a distância horizontal mínima entre desníveis de um bloco. `clearance` define o espaço livre acima dos trilhos. `excavate:true` autoriza abrir passagem em blocos comuns. Com `floor` e `support_depth`, a linha também pode preencher os apoios até atingir terreno firme. Quando a inclinação ou uma curva apertada exigir uma peça que o trilho não oferece, ajuste os pontos intermediários. No cliente local, `--overwrite` autoriza a escavação do traçado.
+
+Exemplos de argumentos para `plan`
+
+```json
+{"op":"tunnel","from":[12,70,12],"to":[32,71,26],"via":[[24,70,12]],"width":5,"height":5,"floor":"Rock_Stone_Brick"}
+{"op":"cave","at":[12,54,12],"size":[24,12,14],"rooms":3,"cover":3}
+{"op":"railway","from":[12,70,12],"to":[30,71,22],"via":[[30,71,12]],"floor":"Rock_Stone","grade_run":4}
+```
+
+As rotas usam coordenadas explícitas. Indique pontos intermediários para contornar obstáculos. O jogo registra a geometria dos trilhos nas pontas de cada peça. O planejador usa essas pontas para escolher a rotação e a variante. [Configuração de trilhos do Hytale](https://docs.hytale.com/api/com/hypixel/hytale/protocol/RailConfig)
+
+### Fórmulas próprias
+
+O jogador ou o agente pode fornecer a expressão no campo `expression` de `plan`. O servidor aceita até 160 caracteres na gramática matemática documentada em **Operações disponíveis**. As variáveis `x`, `y` e `z` são locais ao canto mínimo. Expressões inválidas ou com resultado não finito são recusadas ainda na prévia.
+
+- `formula` coloca material nas células em que a expressão resulta em zero ou menos. Use `match:"air"` para preencher exclusivamente lacunas.
+- `carve` remove blocos nas células selecionadas pela mesma regra. Use `match` para restringir a remoção a um material.
+- `heightmap` lê o resultado como altura. Para enviar texto matemático exato pelo cliente local, use `--expression` com um pedido de fórmula, escavação por fórmula ou mapa de alturas.
+
+```json
+{"op":"formula","at":[20,64,20],"size":[9,9,9],"block":"Rock_Stone","match":"air","expression":"(x-4)^2+(y-4)^2+(z-4)^2-16"}
+{"op":"carve","at":[20,64,20],"size":[9,9,9],"expression":"(x-4)^2+(y-4)^2+(z-4)^2-16"}
 ```
 
 ### Pedidos sobre o que você vê

@@ -1,7 +1,7 @@
 {
   "Group": "LocalTools",
   "Name": "MestreDeObras",
-  "Version": "0.2.1",
+  "Version": "0.3.0",
   "Description": "Ferramentas de construção para agentes locais",
   "ServerVersion": ">=0.8.3 <0.8.4",
   "IncludesAssetPack": false,
