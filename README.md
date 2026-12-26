@@ -8,7 +8,7 @@ Mestre de Obras é um mod para o Hytale **0.8.3** que permite a agentes construi
 
 O ZIP da [release mais recente](https://github.com/KevinAssis/MestreDeObras/releases/latest) contém o JAR, `mcp.py`, `natural.py` e os guias em português e inglês. Extraia o ZIP e mantenha os dois scripts Python na mesma pasta. Ao atualizar, substitua o JAR antigo e reinicie o agente com o `natural.py` novo.
 
-1. Instale o `mestre-de-obras-0.4.1.jar` no servidor (`mods/`) ou em `UserData/Mods/` no singleplayer e habilite o mod nas opções do mundo. No Flatpak, o diretório global padrão é `~/.var/app/com.hypixel.HytaleLauncher/data/Hytale/UserData/Mods/`. O launcher também abre o diretório correto pelo botão **User Data**. [Instalação de mods no Hytale](https://docs.hytale.com/creating-content/asset-packs/)
+1. Instale o `mestre-de-obras-*.jar` do pacote no servidor (`mods/`) ou em `UserData/Mods/` no singleplayer e habilite o mod nas opções do mundo. No Flatpak, o diretório global padrão é `~/.var/app/com.hypixel.HytaleLauncher/data/Hytale/UserData/Mods/`. O launcher também abre o diretório correto pelo botão **User Data**. [Instalação de mods no Hytale](https://docs.hytale.com/creating-content/asset-packs/)
 2. Dentro do mundo, execute `/mestredobras` com uma conta operadora ou com a permissão `buildmcp.use`. Use `/mestredobrasoff` para desvincular. Desconectar do jogo também revoga o vínculo.
 3. Use o cliente local em um terminal ou registre o MCP no seu agente. Se o jogo pausar o mundo enquanto estiver no terminal, volte ao jogo para que o servidor possa processar o pedido.
 
@@ -41,6 +41,8 @@ python3 natural.py --serve
 
 Se faltar um detalhe, o painel mantém o pedido e mostra um campo de resposta. Para materiais, ele também mostra opções clicáveis. No chat, use `/obraresponder 2` para escolher a segunda opção ou `/obraresponder pedra` para responder por texto. Use **Escolha por mim** ou diga **qualquer bloco** para delegar a escolha. Em Aventura, o agente tenta materiais que o inventário pode pagar.
 
+Os dois campos aceitam múltiplas linhas. Clique em **Gerar prévia** para enviar o pedido ou em **Responder** para continuar uma pergunta. Para enviar comandos com Enter, use `/obra` e `/obraresponder` no chat do jogo.
+
 Quando a operação já foi identificada, completar o material ou as dimensões da parede reutiliza o plano interpretado e não chama o modelo. Perguntas abertas podem precisar de outra chamada, que recebe o pedido original e as respostas dadas.
 
 Os comandos usam a mesma permissão `buildmcp.use` do MCP e vinculam o jogador ao agente local. A posição e a mira usadas para interpretar o pedido são capturadas no envio. A prévia informa o custo, os blocos afetados e o tempo do modelo. A aplicação só acontece após confirmação do jogador. Este fluxo prepara operações de blocos com prévia. As demais ferramentas continuam disponíveis pelo MCP.
@@ -64,7 +66,7 @@ Exemplo de configuração para clientes que aceitam `mcpServers`. Use o caminho 
 
 | Ferramenta | O que faz |
 | --- | --- |
-| `context` | Lê o mundo, o modo, o bloco ocupado pelo jogador, o vetor da mira, o bloco mirado, o piso logo abaixo e a seleção do Criativo. A mira tem alcance de 32 blocos. |
+| `context` | Lê o mundo, o modo, a posição do jogador, o vetor e a face da mira, o piso logo abaixo e a seleção do Criativo. A mira tem alcance de 32 blocos. `near_player` e `near_target` resumem os blocos mais comuns e os espaços vazios em amostras de 3×3×3. O entorno do alvo aparece quando há um bloco na mira. |
 | `blocks` | Procura IDs de blocos por trecho do nome, retorna o nome de exibição quando disponível e informa se são compatíveis com o planejador. Exemplo `{"query":"basalt"}`. |
 | `inspect` | Mostra os blocos mais comuns na área. |
 | `plan` | Calcula as alterações, os obstáculos, o custo e a lista `missing_materials` em Aventura. Devolve um `plan_id` válido por cinco minutos, até uma nova prévia. |
@@ -127,9 +129,12 @@ O jogador ou o agente pode fornecer a expressão no campo `expression` de `plan`
 | --- | --- |
 | “Troque a madeira desse telhado por madeira escura” | Mire numa telha. `replace_roof` segue as telhas conectadas dentro do limite de busca, preservando a rotação e a variante, inclusive cantos compatíveis. Se houver mais de uma família de telhas, informe a antiga em `match` ou selecione uma área menor. Se o pedido omitir o material novo, o cliente pede essa informação. |
 | “Corrija essas imperfeições nas rotações das telhas” | `align_roof` altera uma peça quando dois vizinhos opostos da mesma variante concordam na rotação. O plano informa quantas peças ficaram sem consenso. |
-| “Remova um nível do chão onde estou” | `lower_floor` usa o bloco logo abaixo do jogador. Sem dimensões, remove só esse bloco. Passe um `size` como `[5,1,5]` para uma camada maior. |
+| “Remova um nível do chão onde estou” | `level_ground` parte do bloco sob os pés e baixa a camada de terra ou grama exposta, apenas na mesma altura e por lados conectados. Para numa borda de ar, desnível ou outro material. Se ultrapassar 16 blocos por eixo a partir do centro ou 512 células, a prévia é recusada. Para uma área retangular, use `lower_floor` com `at` e `size` de altura 1. |
+| “Remova a porta na minha frente” | `remove_door` usa a porta nativa na mira. Pode mirar numa parte da porta e o jogo resolve a base. A prévia conta a porta como um bloco, com todas as suas partes. |
+| “Destrua esta árvore” | Mire no tronco ou num galho. `remove_tree` procura uma base enraizada em terra, segue a madeira conectada e recolhe as folhas até quatro passos da madeira. Recusa árvores grandes demais ou ligações ambíguas detectadas. |
 | “Troque os cantos dessa construção por pilastras” | `corners` pede os limites da construção ou usa a seleção do Criativo. Troca os blocos existentes nas quatro colunas externas e preserva as telhas. O cliente local sugere a pilastra de tijolos de pedra quando o pedido não especifica o material. |
 | “Derrube essa parede” | `remove_wall` segue os blocos do mesmo tipo num plano vertical a partir do bloco mirado. Para controlar o alcance, passe uma área com espessura 1. |
+| “Abra uma janela nesta parede” | Mire na lateral da parede, perto do centro do vão. `wall_opening` recorta 2 blocos de largura por 1 de altura por padrão. Você pode pedir “Abra uma janela de 3 por 2 nesta parede”. O recorte exige uma parede de um bloco de espessura, uma borda sólida e espaço livre atrás. |
 
 Para editar o bloco apontado ou o piso diretamente, os comandos comuns aceitam `reference:"look"` ou `reference:"ground"`. Ao interpretar uma referência, envie `expected_anchor` com a posição retornada pelo `context`. Se a mira ou o piso mudar antes da prévia, o servidor pede uma nova consulta. Após a prévia, `apply` trabalha nas coordenadas registradas e recusa o plano se os blocos observados tiverem mudado. Obras sem referência explícita usam a origem padrão três blocos à frente no plano horizontal. A análise de paredes e telhados é limitada a 12 blocos por eixo a partir do alvo e 768 blocos conectados. Para áreas maiores ou formas ambíguas, use uma seleção ou indique os limites.
 

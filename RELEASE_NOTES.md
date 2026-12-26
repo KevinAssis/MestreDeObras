@@ -1,19 +1,19 @@
-## Mestre de Obras 0.4.1
+## Mestre de Obras 0.4.4
 
-Compatível com Hytale 0.8.3 e Java 25. Atualize o JAR e reinicie o agente com o `natural.py` novo. O ZIP inclui o JAR, os scripts e o README em português e inglês.
+Compatível com Hytale 0.8.3 e Java 25. Atualize o JAR e reinicie o agente com o `natural.py` novo.
 
-- O painel mostra opções de material em botões e permite responder no mesmo pedido.
-- `/obraresponder` continua o pedido pelo chat com um número ou texto.
-- Escolher um material ou completar as dimensões de uma parede não chama o modelo novamente.
-- **Escolha por mim** e pedidos como **qualquer bloco** delegam o material ao agente.
-- Perguntas abertas preservam o pedido original e as respostas já dadas.
+- Mire na parede e peça **Abra uma janela nesta parede** para preparar um vão. Informe as dimensões para mudar o padrão de 2 por 1.
+- O contexto inclui uma amostra de blocos e espaços vazios perto do jogador e do alvo mirado.
+- Corrigido um erro ao abrir o painel. Em campos multilinha, envie pelos botões **Gerar prévia** e **Responder**.
+- Remova a porta nativa ou a árvore na mira com prévia. Para a árvore, mire no tronco ou nos galhos.
+- Baixe uma camada de terra ou grama exposta e conectada sob seus pés. O recorte para ao encontrar ar, desnível ou outro material.
 
 ### English
 
-Supports Hytale 0.8.3 and Java 25. Replace the JAR and restart the agent with the new `natural.py`. The ZIP includes the JAR, scripts, and both language editions of the README.
+Supports Hytale 0.8.3 and Java 25. Replace the JAR and restart the agent with the new `natural.py`.
 
-- The panel displays clickable material choices and accepts follow-up answers in the same request.
-- `/obraresponder` accepts an option number or a text answer in chat.
-- Selecting a material or completing wall dimensions uses the interpreted plan without another model call.
-- **Escolha por mim** (Choose for me) and **qualquer bloco** (any block) let the agent pick a material. In Adventure, it tries options the inventory can afford.
-- Open-ended follow-ups include the original request and prior answers.
+- Aim at a wall and ask **Abra uma janela nesta parede** to preview a window opening. Specify dimensions to change the 2-by-1 default.
+- Context includes a sample of blocks and empty space around the player and the targeted block.
+- Fixed an error when opening the panel. Use **Gerar prévia** (Preview) and **Responder** (Reply) to submit text from multiline fields.
+- Preview removal of a native door or the tree in your crosshairs. For trees, aim at the trunk or branches.
+- Lower one connected layer of exposed soil or grass beneath your feet. The cut stops at air, elevation changes, or other materials.

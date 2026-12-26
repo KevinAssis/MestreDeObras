@@ -1,5 +1,6 @@
 package dev.buildmcp;
 
+import com.hypixel.hytale.assetstore.AssetRegistry;
 import com.hypixel.hytale.component.Ref;
 import com.hypixel.hytale.math.util.ChunkUtil;
 import com.hypixel.hytale.server.core.asset.type.blockhitbox.BlockBoundingBoxes;
@@ -10,8 +11,11 @@ import com.hypixel.hytale.server.core.universe.world.chunk.section.BlockComponen
 import com.hypixel.hytale.server.core.universe.world.chunk.section.BlockSection;
 import com.hypixel.hytale.server.core.universe.world.chunk.section.FluidSection;
 import com.hypixel.hytale.server.core.universe.world.storage.ChunkStore;
+import com.hypixel.hytale.server.core.util.FillerBlockUtil;
 
 import java.util.HashMap;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
 
 final class WorldBlocks {
@@ -20,7 +24,12 @@ final class WorldBlocks {
         BlockType type() { return id == 0 ? BlockType.EMPTY : BlockType.getAssetMap().getAsset(id); }
     }
 
-    record Cell(Block block, boolean special) {}
+    record Cell(Block block, boolean special, int filler, boolean occupiedByData) {
+        Point base(Point point) {
+            return filler == 0 ? point : point.plus(-FillerBlockUtil.unpackX(filler), -FillerBlockUtil.unpackY(filler),
+                -FillerBlockUtil.unpackZ(filler));
+        }
+    }
     private record Section(Ref<ChunkStore> ref, BlockSection blocks, FluidSection fluids, BlockComponentSection components) {}
 
     private final ChunkStore chunks;
@@ -42,11 +51,44 @@ final class WorldBlocks {
         Section section = section(p);
         int index = ChunkUtil.indexBlock(p.x(), p.y(), p.z());
         var block = new Block(section.blocks.get(p.x(), p.y(), p.z()), section.blocks.getRotationIndex(index));
-        boolean special = section.blocks.getFiller(index) != 0
-            || (section.fluids != null && section.fluids.getFluidId(index) != 0)
-            || (section.components != null && section.components.hasBlockComponents(index))
-            || !simple(block);
-        return new Cell(block, special);
+        int filler = section.blocks.getFiller(index);
+        boolean data = (section.fluids != null && section.fluids.getFluidId(index) != 0)
+            || (section.components != null && section.components.hasBlockComponents(index));
+        return new Cell(block, filler != 0 || data || !simple(block), filler, data);
+    }
+
+    static List<Point> footprint(Point base, Block block) {
+        var asset = BlockBoundingBoxes.getAssetMap().getAsset(block.type().getHitboxTypeIndex());
+        var boxes = asset == null ? null : asset.get(block.rotation());
+        if (boxes == null) throw new IllegalArgumentException("Não foi possível identificar o contorno do bloco.");
+        var parts = new ArrayList<Point>();
+        FillerBlockUtil.forEachFillerBlock(boxes, (x, y, z) -> {
+            if (x != 0 || y != 0 || z != 0) parts.add(base.plus(x, y, z));
+        });
+        return List.copyOf(parts);
+    }
+
+    static boolean tagged(BlockType type, String key) {
+        int tag = AssetRegistry.getTagIndex(key);
+        return type != null && tag >= 0 && type.hasTag(tag);
+    }
+
+    static boolean soil(BlockType type) {
+        return type != null && (type.getId().startsWith("Soil_") || tagged(type, "Type=Soil"));
+    }
+
+    static boolean trunk(BlockType type) {
+        return type != null && (tagged(type, "Type=Trunk")
+            || (type.getId().startsWith("Wood_") && type.getId().endsWith("_Trunk")));
+    }
+
+    static boolean wood(BlockType type) {
+        return type != null && (trunk(type) || tagged(type, "Type=Branch") || tagged(type, "SubType=Branch")
+            || (type.getId().startsWith("Wood_") && type.getId().contains("_Branch_")));
+    }
+
+    static boolean leaves(BlockType type) {
+        return type != null && ("Leaves".equals(type.getGroup()) || tagged(type, "Family=Leaves"));
     }
 
     boolean simple(Block block) {

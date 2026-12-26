@@ -14,6 +14,7 @@ $C.@PageOverlay {
             PlaceholderText: "Descreva o que quer construir ou editar…";
             Style: (FontSize: 17, TextColor: #f2f5f7);
             AutoFocus: true;
+            MaxLength: 1500;
         }
         Label #Status {
             Anchor: (Top: 207, Left: 32, Right: 32, Height: 49);
@@ -62,9 +63,10 @@ $C.@PageOverlay {
                     @Text = "";
                 }
             }
-            $C.@TextField #Reply {
-                @Anchor = (Top: 179, Left: 0, Width: 404);
+            $C.@MultilineTextField #Reply {
+                @Anchor = (Top: 179, Left: 0, Width: 404, Height: 48);
                 PlaceholderText: "Digite uma resposta ou outro material";
+                MaxLength: 350;
             }
             $C.@SmallSecondaryTextButton #Answer {
                 @Anchor = (Top: 179, Left: 419, Width: 120, Height: 38);

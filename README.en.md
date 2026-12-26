@@ -8,7 +8,7 @@ Mestre de Obras is a mod for **Hytale 0.8.3** that lets agents build and edit wi
 
 The ZIP from the [latest release](https://github.com/KevinAssis/MestreDeObras/releases/latest) includes the JAR, `mcp.py`, `natural.py`, and both language editions of this guide. Extract it and keep the two Python scripts together. When upgrading, replace the old JAR and restart the agent with the new `natural.py`.
 
-1. Put `mestre-de-obras-0.4.1.jar` into `mods/` on a server or `UserData/Mods/` for singleplayer. Enable the mod in the world settings. With the Flatpak launcher, the default path is `~/.var/app/com.hypixel.HytaleLauncher/data/Hytale/UserData/Mods/`. The launcher's **User Data** button opens that installation's folder. [Hytale mod installation](https://docs.hytale.com/creating-content/asset-packs/)
+1. Put the package's `mestre-de-obras-*.jar` into `mods/` on a server or `UserData/Mods/` for singleplayer. Enable the mod in the world settings. With the Flatpak launcher, the default path is `~/.var/app/com.hypixel.HytaleLauncher/data/Hytale/UserData/Mods/`. The launcher's **User Data** button opens that installation's folder. [Hytale mod installation](https://docs.hytale.com/creating-content/asset-packs/)
 2. In the world, run `/mestredobras` as an operator or a player with `buildmcp.use`. Run `/mestredobrasoff` to unlink. Disconnecting also revokes the link.
 3. Start the local client in a terminal or register the MCP server with your agent. If singleplayer pauses while the terminal has focus, return to the game so the server can process the request.
 
@@ -41,6 +41,8 @@ python3 natural.py --serve
 
 The panel preserves the original request and offers an answer field when information is missing. Material questions also show clickable choices. In chat, use `/obraresponder 2` to choose the second option or `/obraresponder pedra` to answer with text. To let the agent choose, click **Escolha por mim** (Choose for me) or say **qualquer bloco** (any block). In Adventure, the agent tries materials the inventory can afford.
 
+Both panel fields support multiple lines. Click **Gerar prévia** (Preview) to submit the request or **Responder** (Reply) to continue a question. To submit with Enter, use `/obra` and `/obraresponder` in game chat.
+
 Once the operation is known, selecting a material or supplying the missing wall dimensions uses the interpreted plan without another model call. Open-ended follow-up answers can trigger a call containing the original request and prior answers.
 
 Commands require `buildmcp.use` or operator status and link the player to the local agent. The game captures your position and aim when you submit the request. The preview reports cost, affected blocks, and model time. World edits from this panel require confirmation. The full tool set remains available through MCP.
@@ -64,7 +66,7 @@ For clients that support `mcpServers`, register the absolute path to `mcp.py`.
 
 | Tool | What it does |
 | --- | --- |
-| `context` | Reads the world, game mode, player block coordinates, look vector, targeted block, floor below the player, and Creative selection. Targeting reaches 32 blocks. |
+| `context` | Reads the world, game mode, player position, look vector and targeted face, floor below the player, and Creative selection. Targeting reaches 32 blocks. `near_player` and `near_target` summarize common blocks and empty cells in 3×3×3 samples. The target sample is available when you are looking at a block. |
 | `blocks` | Searches block IDs by substring and returns display names when available, along with planner compatibility. Example `{"query":"basalt"}`. |
 | `inspect` | Lists the most common blocks in an area. |
 | `plan` | Calculates changes, obstacles, cost, and Adventure `missing_materials`. Returns a `plan_id` valid for five minutes or until another preview is created. |
@@ -125,9 +127,12 @@ The player or agent can supply an `expression` of up to 160 characters in a `pla
 | --- | --- |
 | Replace this roof with dark wood | Aim at a roof tile. `replace_roof` follows connected tiles within the search limit and preserves their rotations and compatible variants, including corners. If the area has several tile families, supply the old one as `match` or select a smaller area. If you omit the new material, the client asks for it. |
 | Fix these roof tile rotations | `align_roof` changes a tile when two opposite neighbors of the same variant agree on orientation. The preview counts tiles without agreement. |
-| Remove one layer of floor where I am standing | `lower_floor` starts under the player. It removes one block by default. Pass a `size` like `[5,1,5]` for a larger layer. |
+| Remove one layer of ground where I am standing | `level_ground` starts under your feet and lowers the edge-connected layer of exposed soil or grass at the same height. It stops at air, elevation changes, and other materials. The preview is rejected if the layer extends beyond 16 blocks per axis from the starting point or exceeds 512 cells. For a rectangular cut, use `lower_floor` with `at` and a `size` one block high. |
+| Remove the door in front of me | `remove_door` uses the native door you are looking at. You can aim at any part of the door, and the game resolves its base. The preview counts the door once. |
+| Destroy this tree | Aim at the trunk or a branch. `remove_tree` looks for a trunk rooted in soil, follows connected wood, and collects leaves within four steps of that wood. It rejects oversized trees and ambiguous connections it detects. |
 | Replace the corners of this building with pillars | `corners` uses the construction's bounds or the Creative selection. It replaces existing blocks in the four outer columns while preserving roof tiles. The local client uses a stone brick pillar if no material is specified. |
 | Take down this wall | `remove_wall` follows blocks of the same type in a vertical plane starting from the targeted block. To control the extent, pass a region one block thick. |
+| Open a window in this wall | Aim at the side of the wall, near the center of the opening. `wall_opening` cuts a two-block-wide, one-block-high opening by default. For other dimensions, say “Abra uma janela de 3 por 2 nesta parede”. The cut requires a one-block-thick wall, a solid border, and free space behind it. |
 
 Common edits accept `reference:"look"` or `reference:"ground"`. Pass the position from `context` as `expected_anchor` to detect changes in aim or floor before previewing. After preview, `apply` uses recorded coordinates and rejects the plan if observed blocks have changed. The automatic wall and roof searches extend up to 12 blocks per axis from the target and inspect up to 768 connected blocks. Select an area or provide bounds for larger or ambiguous shapes.
 

@@ -50,6 +50,31 @@ MATERIAL_LABELS = {"block": "material principal", "accent": "material dos detalh
                    "floor": "material do piso"}
 COORDINATES = re.compile(r"\[\s*-?\d+\s*,\s*-?\d+\s*,\s*-?\d+\s*\]")
 NUMBERS = re.compile(r"\b(?:\d+|um|uma|dois|duas|três|tres|quatro|cinco|seis|sete|oito|nove|dez)\b", re.IGNORECASE)
+WINDOW_SIZE = r"(\d{1,3})(?:\s+blocos?(?:\s+de largura)?)?\s*(?:por|x|×)\s*(\d{1,3})(?:\s+blocos?(?:\s+de altura)?)?"
+WINDOW_REQUEST = re.compile(
+    r"(?:por favor[, ]+)?(?:(?:você\s+)?(?:pode|consegue)\s+)?(?:abra|abrir|abre|fa[çc]a|fazer|recorte|crie)"
+    r"\s+(?:uma?\s+)?(?:janela|vão(?:\s+de\s+janela)?)"
+    rf"(?:\s+de\s+{WINDOW_SIZE})?\s+(?:nesta|nessa|na)\s+parede"
+    rf"(?:\s+de\s+{WINDOW_SIZE})?(?:[, ]+por favor)?[.?!]?", re.IGNORECASE,
+)
+REMOVE_OBJECT = re.compile(
+    r"(?:por favor[, ]+)?(?:(?:voce\s+)?(?:pode|consegue)\s+)?"
+    r"(?:remov[ea]r?|retir[ea]r?|tire|tirar|quebr[ea]r?|destru[ai]r?|destrua|derrub[ea]r?|corte|cortar)\s+"
+    r"(?:o|a|esse|essa|este|esta|aquela)\s+(porta|arvore)"
+    r"(?:\s+(?:que esta\s+)?(?:na minha frente|a minha frente|em frente a mim|do meu lado|na mira|aqui|"
+    r"em que estou mirando|que estou olhando|que estou mirando))?"
+    r"(?:[, ]+por favor)?[.?!]?",
+)
+LEVEL_REQUEST = re.compile(
+    r"(?:(?:por favor[, ]+)?(?:remov[ea]r?|abaix[ea]r?|baix[ea]r?|tire|tirar|corte|cortar)\s+)?"
+    r"(?:(?:so|apenas)\s+)?(?:1|um|uma)\s+(?:(?:nivel|camada)(?:\s+de\s+blocos)?|bloco)\s+"
+    r"(?:abaixo(?:\s+de\s+onde\s+estou|\s+dos\s+meus\s+pes)?|d[oa]\s+(?:chao|terreno)(?:\s+onde\s+estou)?)"
+    r"(?:\s+e\s+(?:os\s+)?blocos\s+conectados\s+na\s+mesma\s+altura)?[.?!]?",
+)
+LEVEL_SURFACE = re.compile(r"(?:nivele|nivelar|aplane|aplanar|rebaixe|rebaixar)\s+(?:o\s+)?(?:terreno|chao)"
+                           r"(?:\s+(?:sob meus pes|abaixo de mim|onde estou|aqui))?(?:\s+(?:em\s+)?(?:um|1)\s+bloco)?[.?!]?")
+LOOK_REMOVALS = {"remove_tree": "Mire no tronco ou num galho da árvore e reenvie o pedido.",
+                 "remove_door": "Mire diretamente na porta e reenvie o pedido."}
 
 
 def intent_schema(operations, fields):
@@ -63,7 +88,7 @@ def intent_schema(operations, fields):
 REGION = "from to at size"
 OVERWRITABLE = set(PLAN_FIELDS["op"]["enum"]) - {
     "remove", "remove_walls", "replace", "remove_wall", "lower_floor", "corners", "replace_roof", "align_roof",
-    "carve", "tunnel", "cave", "railway",
+    "carve", "tunnel", "cave", "railway", "wall_opening", "level_ground", *LOOK_REMOVALS,
 }
 ORIGIN = re.compile(
     r"\b(?:em|na origem|no ponto|a origem (?:é|e|fica em))\s*[:=]?\s*"
@@ -90,6 +115,8 @@ FORMAT = {"oneOf": [
     intent_schema(["cave"], REGION + " rooms cover"),
     intent_schema(["railway"], "from to via block floor grade_run clearance support_depth"),
     intent_schema(["remove_wall"], REGION),
+    intent_schema(["remove_door", "remove_tree", "level_ground"], ""),
+    intent_schema(["wall_opening"], "width height"),
     intent_schema(["lower_floor"], "at size"),
     intent_schema(["corners"], REGION + " block"),
     intent_schema(["replace_roof"], "from to block match reference"),
@@ -114,10 +141,14 @@ Para preencher só vazios use formula com match="air".
 Túnel: tunnel com from, to, width e height. Teto em arco é padrão. via é uma lista de pontos intermediários.
 Caverna: cave com at/size e rooms. Trilhos: railway com from/to, via opcional, floor para a base. Informe pontos reais.
 Use text só em native (comando do Hytale), blocks (busca) e clarify (pergunta). Evite inventar coordenadas.
+near_player e near_target listam os blocos mais comuns perto do jogador e do alvo. target.kind distingue porta, madeira de árvore, folhas e terra. Use esses dados para perguntar quando faltar uma referência. As amostras não indicam os limites de uma construção.
 Se o pedido disser "na seleção", use a seleção do jogo sem repetir from/to. Em scale, size é o tamanho final.
 Para um bloco apontado, use reference="look". Para trocar a madeira do telhado, replace_roof exige o novo material.
 Para corrigir rotações do telhado, use align_roof. Para trocar cantos de uma construção por pilastras, use corners.
-Para remover um nível do piso sob o jogador, use lower_floor. Para derrubar uma só parede apontada, use remove_wall.
+Para baixar uma camada conectada de terra ou grama sob o jogador, use level_ground. Para remover uma camada retangular com dimensões, use lower_floor.
+Remova porta com remove_door e árvore com remove_tree. Para derrubar uma só parede apontada, use remove_wall.
+Casa nova pequena: cabin. Para editar uma casa inteira existente, peça seleção ou limites com clarify.
+Para abrir uma janela ou recortar um vão na parede apontada, use wall_opening, com width e height se informadas.
 Exemplos:
 "parede de pedra de 9 de largura por 4 de altura" => {"op":"box","size":[9,4,1],"block":"pedra"}
 "faça uma parede de 5 de largura por 3 de altura com qualquer bloco" => {"op":"box","size":[5,3,1]}
@@ -132,9 +163,12 @@ Exemplos:
 "troque esse telhado por madeira escura" => {"op":"replace_roof","block":"madeira escura"}
 "troque a madeira desse telhado" => {"op":"replace_roof"}
 "conserte as telhas que estão viradas errado" => {"op":"align_roof"}
-"remova um nível do chão onde estou" => {"op":"lower_floor"}
+"remova um nível do chão onde estou" => {"op":"level_ground"}
+"remova a porta na minha frente" => {"op":"remove_door"}
+"destrua esta árvore" => {"op":"remove_tree"}
 "troque os cantos dessa construção por pilastras" => {"op":"corners","block":"pilastra"}
 "derrube essa parede" => {"op":"remove_wall"}
+"abra uma janela de 3 por 2 nesta parede" => {"op":"wall_opening","width":3,"height":2}
 "cave um túnel em arco de largura 5 e altura 4, de [0,70,0] até [16,70,8] passando por [10,70,0]" => {"op":"tunnel","from":[0,70,0],"to":[16,70,8],"via":[[10,70,0]],"width":5,"height":4}
 "escave três câmaras em uma região de 22 por 9 por 8 em [10,65,10]" => {"op":"cave","at":[10,65,10],"size":[22,9,8],"rooms":3}
 "faça uma linha de trilhos de [0,70,0] até [20,71,0], com base de pedra" => {"op":"railway","from":[0,70,0],"to":[20,71,0],"floor":"pedra"}"""
@@ -270,6 +304,20 @@ def run_intent(intent, apply, overwrite=False, context=None, world=call_world, *
     params.pop("overwrite", None)
     params.pop("excavate", None)
     params.pop("expected_anchor", None)
+    params.pop("expected_face", None)
+    if context is not None and (operation in LOOK_REMOVALS or operation == "level_ground"):
+        kind = "ground" if operation == "level_ground" else "target"
+        anchor = (context.get(kind) or {}).get("position")
+        if anchor is None:
+            raise ValueError(LOOK_REMOVALS.get(operation, "Fique em cima da camada de terra ou grama que quer baixar."))
+        params["expected_anchor"] = anchor
+    if operation == "wall_opening" and context is not None:
+        target = context.get("target") or {}
+        face = target.get("face")
+        if face not in {"-X", "+X", "-Z", "+Z"} or "position" not in target:
+            raise ValueError("Mire na face lateral da parede onde você quer abrir a janela e reenvie o pedido.")
+        params["expected_anchor"] = target["position"]
+        params["expected_face"] = face
     if overwrite and operation in OVERWRITABLE:
         params["overwrite"] = True
     if overwrite and operation == "railway":
@@ -347,6 +395,21 @@ def timed(timings, step, callback, *args):
         timings[step] = timings.get(step, 0) + round((time.monotonic_ns() - start) / 1_000_000)
 
 
+def direct_intent(request):
+    text = " ".join(request.split())
+    if window := WINDOW_REQUEST.fullmatch(text):
+        first_width, first_height, last_width, last_height = window.groups()
+        width, height = (first_width, first_height) if first_width else (last_width, last_height)
+        return {"op": "wall_opening", "width": int(width), "height": int(height)} if width else {"op": "wall_opening"}
+    clean = "".join(char for char in unicodedata.normalize("NFD", text.casefold())
+                    if not unicodedata.combining(char) and char not in '"“”')
+    if removal := REMOVE_OBJECT.fullmatch(clean):
+        return {"op": "remove_door" if removal[1] == "porta" else "remove_tree"}
+    if LEVEL_REQUEST.fullmatch(clean) or LEVEL_SURFACE.fullmatch(clean):
+        return {"op": "level_ground"}
+    return None
+
+
 def execute_request(request, context, options, world=call_world, timings=None, history=()):
     if context is None:
         prompt = request
@@ -356,7 +419,9 @@ def execute_request(request, context, options, world=call_world, timings=None, h
         transcript = "\n".join(f'Pergunta: {turn["question"]}\nResposta do jogador: {turn["answer"]}' for turn in history)
         prompt += "\nComplete o pedido original com as respostas a seguir.\n" + transcript
     timings = {} if timings is None else timings
-    intent = timed(timings, "model", translate, prompt, options.model, options.gguf, options.threads)
+    intent = direct_intent(request) if not history and options.expression is None else None
+    if intent is None:
+        intent = timed(timings, "model", translate, prompt, options.model, options.gguf, options.threads)
     origins = {tuple(map(int, match)) for match in ORIGIN.findall(request)}
     if (isinstance(intent, dict) and intent.get("op") in AT_OPERATIONS and len(origins) == 1
             and not any(key in intent for key in ("from", "to", "reference"))):
@@ -367,6 +432,11 @@ def execute_request(request, context, options, world=call_world, timings=None, h
         intent["expression"] = options.expression
     if options.translate_only:
         return intent
+    if isinstance(intent, dict) and intent.get("op") in {"box", "walls"} and re.search(
+        r"\b(?:abra|abrir|recorte|recortar)\b[^.!?]*\bjanela\b[^.!?]*\bparede\b", request.casefold(),
+    ):
+        return {"question": "Qual largura e altura você quer para o vão na parede da mira? Por exemplo, 3 por 2.",
+                "resume": {"intent": {"op": "wall_opening"}, "field": "window_size"}}
     if isinstance(intent, dict) and intent.get("op") == "box" and re.search(r"\bparede\b", request.casefold()):
         description = " ".join([request, *(turn["answer"] for turn in history)]).casefold()
         block = str(intent.get("block") or "").casefold()
@@ -395,11 +465,16 @@ def execute_game_job(job, options, world, timings):
         field = resume["field"]
         answer = job["history"][-1]["answer"]
         choose_any = delegated(answer) or delegated(job["text"])
-        if field == "wall_size":
+        if field in {"wall_size", "window_size"}:
             dimensions = [int(value) for value in re.findall(r"(?<![\d-])-?\d+", answer)]
-            if len(dimensions) != 2 or any(not 1 <= value <= 128 for value in dimensions):
+            if field == "window_size":
+                if len(dimensions) != 2 or not (1 <= dimensions[0] <= 16 and 1 <= dimensions[1] <= 15):
+                    return {"question": "Informe largura de 1 a 16 e altura de 1 a 15, como 3 por 2.", "resume": resume}
+                intent["width"], intent["height"] = dimensions
+            elif len(dimensions) != 2 or any(not 1 <= value <= 128 for value in dimensions):
                 return {"question": "Qual largura e altura? Use dois números entre 1 e 128, como 8 por 4.", "resume": resume}
-            intent["size"] = [*dimensions, 1]
+            else:
+                intent["size"] = [*dimensions, 1]
         else:
             intent[field] = "" if delegated(answer) else answer
 

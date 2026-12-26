@@ -136,6 +136,13 @@ final class GamePrompts {
         }
         var operation = result.getAsJsonObject("operation");
         String op = operation == null ? "" : Input.string(operation, "op", "");
+        op = switch (op) {
+            case "wall_opening" -> "Vão de janela";
+            case "remove_door" -> "Remover porta";
+            case "remove_tree" -> "Remover árvore";
+            case "level_ground" -> "Baixar camada do terreno";
+            default -> op;
+        };
         String headline = op + " · " + preview.get("changed").getAsInt() + " blocos";
         var bound = preview.getAsJsonObject("bounds");
         String area = point(bound.getAsJsonArray("from")) + " até " + point(bound.getAsJsonArray("to"));

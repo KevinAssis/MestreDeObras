@@ -11,6 +11,7 @@ import com.hypixel.hytale.server.core.universe.world.storage.ChunkStore;
 import org.joml.Vector3d;
 import org.joml.Vector3i;
 
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
@@ -65,6 +66,39 @@ record PlayerSite(Vector3d direction, Point target, String face, Point ground) {
         result.put("block", block.id() == 0 ? "air" : block.type().getId());
         result.put("yaw_degrees", RotationTuple.get(block.rotation()).yaw().getDegrees());
         if (WorldBlocks.roof(block.type())) result.put("roof", true);
+        var type = block.type();
+        if (type != null && type.isDoor()) result.put("kind", "door");
+        else if (WorldBlocks.wood(type)) result.put("kind", "tree_wood");
+        else if (WorldBlocks.leaves(type)) result.put("kind", "tree_leaves");
+        else if (WorldBlocks.soil(type)) result.put("kind", "soil");
         return result;
+    }
+
+    static Map<String, Object> neighborhood(WorldBlocks world, Point center) {
+        var counts = new HashMap<String, Integer>();
+        int sampled = 0;
+        int air = 0;
+        for (int dy = -1; dy <= 1; dy++) {
+            int y = center.y() + dy;
+            if (y < 0 || y >= ChunkUtil.HEIGHT) continue;
+            for (int dz = -1; dz <= 1; dz++) {
+                for (int dx = -1; dx <= 1; dx++) {
+                    WorldBlocks.Cell cell;
+                    try {
+                        cell = world.get(center.plus(dx, dy, dz));
+                    } catch (IllegalArgumentException unloaded) {
+                        continue;
+                    }
+                    sampled++;
+                    var block = cell.block();
+                    if (block.id() == 0) air++;
+                    else if (block.type() != null) counts.merge(block.type().getId(), 1, Integer::sum);
+                }
+            }
+        }
+        var common = new LinkedHashMap<String, Integer>();
+        counts.entrySet().stream().sorted(Map.Entry.<String, Integer>comparingByValue().reversed()
+            .thenComparing(Map.Entry.comparingByKey())).limit(4).forEach(entry -> common.put(entry.getKey(), entry.getValue()));
+        return Map.of("sampled", sampled, "air", air, "blocks", common);
     }
 }

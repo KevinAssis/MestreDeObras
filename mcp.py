@@ -24,7 +24,8 @@ AREA = {
 OPERATIONS = [
     "place", "box", "walls", "replace", "remove", "remove_walls", "line", "sphere", "cylinder",
     "pyramid", "formula", "heightmap", "copy", "scale", "cabin", "tower", "bridge", "stairs",
-    "remove_wall", "lower_floor", "corners", "replace_roof", "align_roof",
+    "remove_wall", "wall_opening", "lower_floor", "level_ground", "remove_door", "remove_tree",
+    "corners", "replace_roof", "align_roof",
     "tunnel", "cave", "railway", "carve",
 ]
 PLAN_FIELDS = {
@@ -39,9 +40,11 @@ PLAN_FIELDS = {
     "reference": {**TEXT, "enum": ["look", "ground", "selection"],
                   "description": "Use look para o bloco mirado e ground para o piso. Nas operações de telhado, use look ou selection."},
     "expected_anchor": {**POINT, "description": "Posição da mira ou piso retornada no context. Recusa o plano se a referência mudar."},
+    "expected_face": {**TEXT, "enum": ["-X", "+X", "-Z", "+Z"],
+                      "description": "Face da mira retornada em context.target.face para wall_opening."},
     "via": {"type": "array", "items": POINT, "maxItems": 12, "description": "Pontos absolutos intermediários de tunnel ou railway."},
-    "width": {"type": "integer", "minimum": 2, "maximum": 17, "description": "Largura nominal do túnel."},
-    "height": {"type": "integer", "minimum": 2, "maximum": 15, "description": "Altura livre do túnel."},
+    "width": {"type": "integer", "minimum": 1, "maximum": 17, "description": "Túnel: 2 a 17. Vão de janela: 1 a 16, padrão 2."},
+    "height": {"type": "integer", "minimum": 1, "maximum": 15, "description": "Túnel: 2 a 15. Vão de janela: 1 a 15, padrão 1."},
     "profile": {**TEXT, "enum": ["arched", "flat"], "description": "Perfil do teto, em arco por padrão."},
     "floor": {**TEXT, "description": "ID do piso do túnel ou da base e pilares da linha de trilhos."},
     "rooms": {"type": "integer", "minimum": 1, "maximum": 6, "description": "Câmaras conectadas na caverna."},
@@ -67,13 +70,16 @@ def tool(name, description, properties, required=(), read_only=False):
 
 
 TOOLS = [
-    tool("context", "Informe modo, posição, vetor da mira, bloco mirado, piso sob o jogador e seleção do Criativo.", {}, read_only=True),
+    tool("context", "Informe modo, posição, vetor da mira, bloco mirado, piso, seleção do Criativo e uma amostra 3×3×3 de blocos perto do jogador e do alvo.", {}, read_only=True),
     tool("blocks", "Busque IDs de blocos por trecho do nome em inglês. Retorna item e compatibilidade com o planejador.", {"query": TEXT}, ["query"], True),
     tool("inspect", "Conte os blocos de uma área. Use from/to, at/size ou seleção do Criativo.", AREA, read_only=True),
     tool("plan", "Calcule uma prévia e o custo sem editar. Use at/size ou from/to. walls e remove_walls afetam as laterais. "
          "copy exige destino at. scale usa size; sem at, redimensiona a origem no lugar. cabin, tower, bridge e stairs são modelos completos. "
          "bridge e stairs seguem +Z. Para parede reta use box com espessura 1. remove_wall usa a parede na mira ou área. "
-         "lower_floor remove uma camada sob os pés. corners usa a seleção ou área da construção. replace_roof troca o material "
+         "wall_opening recorta uma janela na face lateral mirada. Use width, height, expected_anchor e expected_face. "
+         "remove_door remove a porta nativa na mira. remove_tree remove tronco, galhos e copa da árvore na mira. "
+         "level_ground baixa em um bloco o terreno exposto e conectado sob os pés; lower_floor remove uma camada retangular. "
+         "corners usa a seleção ou área da construção. replace_roof troca o material "
          "preservando peças e rotações, align_roof corrige rotações quando vizinhos concordam. tunnel liga from, via e to com teto em arco. "
          "cave escava câmaras em uma região. railway liga from, via e to com trilho nativo, curvas e rampas. "
          "Use formula com match=air para preencher vazios e carve para escavar pela expressão. Só execute apply se can_apply for true.",
@@ -87,6 +93,7 @@ TOOLS_BY_NAME = {entry["name"]: entry for entry in TOOLS}
 INSTRUCTIONS = (
     "Use context para obter posição, bloco na mira, piso e seleção. Para pedidos como 'esse telhado', use expected_anchor "
     "com a posição da mira retornada. Para cantos da construção, requeira uma seleção ou limites da construção. "
+    "Use near_player e near_target para nomear materiais próximos em perguntas. São amostras, sem limites de estruturas. "
     "Use blocks para achar IDs e plan antes de apply. "
     "Use at/size para uma construção e from/to para selecionar uma região existente. "
     "Em Aventura, responda com item e quantidade de missing_materials. Após a aplicação, informe os itens de recovered (inventário) e dropped (chão), se houver. "
@@ -149,7 +156,7 @@ def dispatch(method, params):
         version = params.get("protocolVersion")
         return {
             "protocolVersion": version if isinstance(version, str) and version in VERSIONS else LATEST,
-            "serverInfo": {"name": "mestre-de-obras", "version": "0.4.1"},
+            "serverInfo": {"name": "mestre-de-obras", "version": "0.4.4"},
             "capabilities": {"tools": {}},
             "instructions": INSTRUCTIONS,
         }

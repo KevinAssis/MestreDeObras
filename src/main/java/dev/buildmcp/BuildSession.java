@@ -40,9 +40,12 @@ final class BuildSession {
     private static final long PLAN_LIFETIME = Duration.ofMinutes(5).toNanos();
     private static final Set<String> OPS = Set.of("place", "box", "walls", "remove", "remove_walls", "replace",
         "sphere", "cylinder", "pyramid", "line", "formula", "heightmap", "cabin", "tower", "bridge", "stairs", "copy", "scale",
-        "remove_wall", "lower_floor", "corners", "replace_roof", "align_roof", "carve", "tunnel", "cave", "railway");
+        "remove_wall", "wall_opening", "lower_floor", "level_ground", "remove_door", "remove_tree",
+        "corners", "replace_roof", "align_roof", "carve", "tunnel", "cave", "railway");
 
-    private record Change(Point point, Block before, Block after) {}
+    private record Change(Point point, Block before, Block after, List<Point> parts) {
+        Change(Point point, Block before, Block after) { this(point, before, after, List.of()); }
+    }
     private record Edit(World world, List<Change> changes) {}
     private record Plan(String id, long created, World world, boolean creative, Box bounds, Box source,
                         Map<Point, Cell> observed, List<Change> changes, Map<String, Integer> need, int blocked) {}
@@ -86,10 +89,12 @@ final class BuildSession {
                 var world = new WorldBlocks(actor.world);
                 var direction = site.direction();
                 result.put("look_direction", new double[]{direction.x(), direction.y(), direction.z()});
+                result.put("near_player", PlayerSite.neighborhood(world, actor.position()));
                 if (site.target() != null) {
                     var target = PlayerSite.describe(world, site.target());
                     if (site.face() != null) target.put("face", site.face());
                     result.put("target", target);
+                    result.put("near_target", PlayerSite.neighborhood(world, site.target()));
                 }
                 if (site.ground() != null) result.put("ground", PlayerSite.describe(world, site.ground()));
                 Box selection = actor.selection();
@@ -149,7 +154,8 @@ final class BuildSession {
         var builder = new Planner(actor);
         Box source = null;
         Box target;
-        if (Set.of("remove_wall", "lower_floor", "corners", "replace_roof", "align_roof").contains(op)) {
+        if (Set.of("remove_wall", "wall_opening", "lower_floor", "level_ground", "remove_door", "remove_tree",
+            "corners", "replace_roof", "align_roof").contains(op)) {
             target = contextual(op, input, builder);
         } else if (Set.of("tunnel", "cave", "railway").contains(op)) {
             target = infrastructure(op, input, builder);
@@ -367,6 +373,8 @@ final class BuildSession {
     private static Box contextual(String op, JsonObject input, Planner builder) {
         Actor actor = builder.actor;
         return switch (op) {
+            case "level_ground" -> levelGround(input, builder);
+            case "remove_door", "remove_tree" -> removeTarget(op, input, builder);
             case "lower_floor" -> {
                 Input.fields(input, Set.of("op", "at", "size", "expected_anchor"));
                 Point size = Input.point(input, "size", new Point(1, 1, 1));
@@ -422,9 +430,102 @@ final class BuildSession {
                 points.forEach(point -> builder.put(point, Block.AIR, true));
                 yield wall;
             }
+            case "wall_opening" -> wallOpening(input, builder);
             case "replace_roof", "align_roof" -> roof(op, input, builder);
             default -> throw new IllegalArgumentException("Operação contextual inválida: " + op);
         };
+    }
+
+    private static Box levelGround(JsonObject input, Planner builder) {
+        Input.fields(input, Set.of("op", "expected_anchor"));
+        Point ground = sitePoint(builder.actor, "ground");
+        confirmAnchor(input, ground);
+        var layer = SiteEdits.groundLayer(ground, point -> {
+            var cell = builder.get(point);
+            if (!solid(cell) || !WorldBlocks.soil(cell.block().type()) || point.y() + 1 >= ChunkUtil.HEIGHT) return false;
+            var cover = builder.get(point.plus(0, 1, 0));
+            return cover.block().id() == 0 && !cover.special();
+        });
+        Box bounds = SiteEdits.bounds(layer);
+        bounds.validate(builder.actor.position(), ChunkUtil.HEIGHT);
+        layer.forEach(point -> builder.put(point, Block.AIR, true));
+        return bounds;
+    }
+
+    private static Box removeTarget(String operation, JsonObject input, Planner builder) {
+        Input.fields(input, Set.of("op", "expected_anchor"));
+        Point hit = sitePoint(builder.actor, "look");
+        confirmAnchor(input, hit);
+        Point anchor = builder.get(hit).base(hit);
+        Block start = builder.get(anchor).block();
+        if (operation.equals("remove_door")) {
+            if (start.id() == 0 || start.type() == null || !start.type().isDoor()) {
+                throw new IllegalArgumentException("Mire diretamente numa porta do Hytale e reenvie o pedido.");
+            }
+            builder.removeWholeBlock(anchor);
+        } else {
+            if (!WorldBlocks.wood(start.type())) throw new IllegalArgumentException("Mire no tronco ou num galho da árvore e reenvie o pedido.");
+            var wood = SiteEdits.treeWood(anchor, point -> WorldBlocks.wood(builder.get(point).block().type()));
+            var roots = wood.stream().filter(point -> point.y() > 0 && WorldBlocks.trunk(builder.get(point).block().type())
+                && WorldBlocks.soil(builder.get(point.plus(0, -1, 0)).block().type())).toList();
+            if (roots.isEmpty()) throw new IllegalArgumentException("Não encontrei um tronco enraizado em terra.");
+            Point root = roots.getFirst();
+            if (roots.stream().anyMatch(point -> Math.abs(point.x() - root.x()) > 1 || Math.abs(point.z() - root.z()) > 1
+                || Math.abs(point.y() - root.y()) > 1)) {
+                throw new IllegalArgumentException("Encontrei mais de uma base de tronco. Isole a árvore primeiro.");
+            }
+            var leaves = SiteEdits.treeLeaves(wood, builder::get);
+            if (leaves.isEmpty()) throw new IllegalArgumentException("Não encontrei uma copa ligada ao tronco.");
+            java.util.stream.Stream.concat(leaves.stream(), wood.stream().sorted(java.util.Comparator.comparingInt(Point::y).reversed()))
+                .map(point -> builder.get(point).base(point)).distinct().forEach(builder::removeWholeBlock);
+        }
+        var points = new ArrayList<Point>();
+        builder.changes.forEach(change -> { points.add(change.point()); points.addAll(change.parts()); });
+        Box bounds = SiteEdits.bounds(points);
+        bounds.validate(builder.actor.position(), ChunkUtil.HEIGHT);
+        return bounds;
+    }
+
+    private static Box wallOpening(JsonObject input, Planner builder) {
+        Input.fields(input, Set.of("op", "width", "height", "expected_anchor", "expected_face"));
+        int width = Input.bounded(input, "width", 2, 1, 16);
+        int height = Input.bounded(input, "height", 1, 1, 15);
+        var actor = builder.actor;
+        var site = PlayerSite.locate(actor);
+        var anchor = site.target();
+        String face = site.face();
+        if (anchor == null || face == null || face.endsWith("Y")) {
+            throw new IllegalArgumentException("Mire na face lateral da parede onde você quer abrir a janela.");
+        }
+        confirmAnchor(input, anchor);
+        if (!face.equals(Input.string(input, "expected_face", face))) {
+            throw new IllegalArgumentException("A face da parede mudou. Mire novamente e gere outra prévia.");
+        }
+        var center = builder.get(anchor);
+        if (!solid(center) || WorldBlocks.roof(center.block().type())) {
+            throw new IllegalArgumentException("Mire num bloco sólido da parede.");
+        }
+        boolean normalX = face.endsWith("X");
+        int behind = face.startsWith("+") ? -1 : 1;
+        Box opening = SiteEdits.opening(anchor, normalX, width, height);
+        Point horizontal = normalX ? new Point(0, 0, 1) : new Point(1, 0, 0);
+        var frame = new Box(opening.min().plus(-horizontal.x(), -1, -horizontal.z()),
+            opening.max().plus(horizontal.x(), 1, horizontal.z()));
+        frame.validate(actor.position(), ChunkUtil.HEIGHT);
+        frame.each(point -> {
+            var cell = builder.get(point);
+            if (!solid(cell)) throw new IllegalArgumentException("O vão precisa caber dentro de uma parede sólida. Ajuste a mira ou o tamanho.");
+            if (!opening.contains(point)) return;
+            if (cell.block().id() != center.block().id()) {
+                throw new IllegalArgumentException("O vão cruza outro material. Ajuste a mira ou o tamanho.");
+            }
+            var back = builder.get(point.plus(normalX ? behind : 0, 0, normalX ? 0 : behind));
+            if (back.special() || back.block().id() != 0) {
+                throw new IllegalArgumentException("O vão precisa de espaço livre atrás de uma parede de um bloco de espessura.");
+            }
+        });
+        opening.each(point -> builder.put(point, Block.AIR, true));
+        return opening;
     }
 
     private static Box roof(String op, JsonObject input, Planner builder) {
@@ -539,6 +640,23 @@ final class BuildSession {
 
         Cell get(Point point) { return observed.computeIfAbsent(point, world::get); }
 
+        void removeWholeBlock(Point base) {
+            Cell cell = get(base);
+            if (cell.block().id() == 0 || cell.filler() != 0 || cell.occupiedByData()) {
+                throw new IllegalArgumentException("A remoção encontrou um bloco com dados ou fluido em " + base + ".");
+            }
+            var parts = WorldBlocks.footprint(base, cell.block());
+            for (Point point : parts) {
+                new Box(point, point).validate(actor.position(), ChunkUtil.HEIGHT);
+                Cell part = get(point);
+                if (part.occupiedByData() || part.filler() == 0 || !part.base(point).equals(base)) {
+                    throw new IllegalArgumentException("A peça do bloco não pertence à base em " + point + ".");
+                }
+            }
+            if (changes.size() == MAX_EDITS) throw new IllegalArgumentException("A edição excede 8192 alterações.");
+            changes.add(new Change(base, cell.block(), Block.AIR, parts));
+        }
+
         void put(Point point, Block after, boolean overwrite) {
             Cell before = get(point);
             if (before.block().equals(after)) return;
@@ -652,10 +770,8 @@ final class BuildSession {
         var target = new Vector3i(p.x(), p.y(), p.z());
         var chunks = actor.world.getChunkStore();
         if (breaksBlock(change)) {
-            var hand = InventoryComponent.getItemInHand(actor.store, actor.ref);
-            var event = new BreakBlockEvent(chunks, hand, new Vector3i(target), change.before().type());
-            actor.store.invoke(actor.ref, event);
-            if (event.isCancelled() || !target.equals(event.getTargetBlock())) denied(p);
+            checkBreakPermission(actor, p, change.before());
+            for (Point part : change.parts()) checkBreakPermission(actor, part, change.before());
         }
         if (change.after().id() != 0) {
             var event = new PlaceBlockEvent(chunks, new ItemStack(change.after().type().getItem().getId()),
@@ -664,6 +780,14 @@ final class BuildSession {
             if (event.isCancelled() || !target.equals(event.getTargetBlock())
                 || event.getRotation().index() != change.after().rotation()) denied(p);
         }
+    }
+
+    private static void checkBreakPermission(Actor actor, Point point, Block before) {
+        var target = new Vector3i(point.x(), point.y(), point.z());
+        var hand = InventoryComponent.getItemInHand(actor.store, actor.ref);
+        var event = new BreakBlockEvent(actor.world.getChunkStore(), hand, new Vector3i(target), before.type());
+        actor.store.invoke(actor.ref, event);
+        if (event.isCancelled() || !target.equals(event.getTargetBlock())) denied(point);
     }
 
     private static void denied(Point p) {
@@ -686,7 +810,13 @@ final class BuildSession {
             if (!current.block().equals(change.after()) || current.special()) {
                 throw new IllegalArgumentException("A área mudou em " + point + ". Não foi possível desfazer.");
             }
-            reverse.add(new Change(point, change.after(), change.before()));
+            for (Point part : change.parts()) {
+                var cell = world.get(part);
+                if (cell.block().id() != 0 || cell.special()) {
+                    throw new IllegalArgumentException("A área mudou em " + part + ". Não foi possível desfazer.");
+                }
+            }
+            reverse.add(new Change(point, change.after(), change.before(), change.parts()));
         }
         commit(world, reverse, List.of());
         history.pop();

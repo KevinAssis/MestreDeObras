@@ -75,6 +75,72 @@ class PromptFollowupTests(unittest.TestCase):
         self.assertEqual(next_question["resume"]["intent"]["size"], [8, 4, 1])
         self.assertEqual(next_question["resume"]["field"], "block")
 
+    def test_window_request_uses_original_aim_without_model(self):
+        context = {**self.context, "target": {"position": [10, 66, 2], "face": "-Z"}}
+        world = Mock(return_value={"can_apply": True})
+        with patch("natural.translate", side_effect=AssertionError("explicit window must bypass the model")):
+            result = natural.execute_request("Abra uma janela nesta parede", context, self.options, world)
+        self.assertEqual(result["operation"], {
+            "op": "wall_opening", "expected_anchor": [10, 66, 2], "expected_face": "-Z",
+        })
+        world.assert_called_once_with("plan", result["operation"])
+        self.assertNotIn("execution", result)
+
+    def test_window_request_keeps_size_and_requires_side_face(self):
+        text = "Pode abrir uma janela de 3 por 2 nessa parede?"
+        context = {**self.context, "target": {"position": [10, 66, 2], "face": "+X"}}
+        with patch("natural.translate", side_effect=AssertionError("explicit window must bypass the model")):
+            world = Mock(return_value={"can_apply": True})
+            result = natural.execute_request(text, context, self.options, world)
+            self.assertEqual((result["operation"]["width"], result["operation"]["height"]), (3, 2))
+            world.reset_mock()
+            context["target"]["face"] = "+Y"
+            with self.assertRaisesRegex(ValueError, "face lateral"):
+                natural.execute_request(text, context, self.options, world)
+            world.assert_not_called()
+
+    def test_misread_window_resumes_as_cut_and_exposes_neighborhoods(self):
+        text = "Abra uma janela pequena nessa parede"
+        context = {**self.context, "target": {"position": [10, 66, 2], "face": "+X"},
+                   "near_player": {"sampled": 27, "air": 19, "blocks": {"Soil_Dirt": 8}},
+                   "near_target": {"sampled": 27, "air": 18, "blocks": {"Rock_Stone": 9}}}
+        world = Mock(return_value={"can_apply": True})
+        with patch("natural.translate", return_value={"op": "box"}) as translate:
+            question = natural.execute_request(text, context, self.options, world)
+        world.assert_not_called()
+        self.assertIn('"near_target"', translate.call_args.args[0])
+        self.assertIn('"near_player"', translate.call_args.args[0])
+        job = {"text": text, "context": context, "resume": question["resume"],
+               "history": [{"question": question["question"], "answer": "3 por 2"}]}
+        with patch("natural.translate", side_effect=AssertionError("dimensions must reuse the intent")):
+            result = natural.execute_game_job(job, self.options, world, {})
+        self.assertEqual(result["operation"]["op"], "wall_opening")
+        self.assertEqual(result["operation"]["width"], 3)
+
+    def test_contextual_removals_use_ground_or_look_without_model(self):
+        context = {**self.context, "target": {"position": [5, 65, 2]}, "ground": {"position": [3, 64, 2]}}
+        cases = [
+            ("Remova a porta na minha frente", "remove_door", "target"),
+            ("Destrua esta árvore", "remove_tree", "target"),
+            ("Remova 1 nível de blocos abaixo de onde estou", "level_ground", "ground"),
+            ("1 bloco abaixo e blocos conectados na mesma altura", "level_ground", "ground"),
+            ("Nivele o terreno abaixo de mim em 1 bloco", "level_ground", "ground"),
+        ]
+        with patch("natural.translate", side_effect=AssertionError("explicit removal must bypass the model")):
+            for text, op, anchor in cases:
+                with self.subTest(text=text):
+                    world = Mock(return_value={"can_apply": True})
+                    result = natural.execute_request(text, context, self.options, world)
+                    world.assert_called_once_with("plan", {"op": op, "expected_anchor": context[anchor]["position"]})
+                    self.assertNotIn("execution", result)
+
+    def test_tree_without_target_cannot_preview_a_different_edit(self):
+        world = Mock()
+        with patch("natural.translate", side_effect=AssertionError("explicit removal must bypass the model")), \
+             self.assertRaisesRegex(ValueError, "tronco"):
+            natural.execute_request("Destrua esta árvore", self.context, self.options, world)
+        world.assert_not_called()
+
 
 if __name__ == "__main__":
     unittest.main()
